@@ -55,7 +55,9 @@ services:
       - "8000"
       - --workers
       - ${API_WORKERS:-2}
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      ENABLE_UNOSERVER: "1"
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
