@@ -13,6 +13,7 @@ from app.api.endpoints import (
     auth,
     box_plot,
     cpk_charts,
+    format_convert,
     llm,
     notifications,
     qrcode_tools,
@@ -55,6 +56,11 @@ api_router.include_router(
 )
 api_router.include_router(
     cpk_charts.router, prefix="/tools/cpk-charts", tags=["cpk_charts"]
+)
+api_router.include_router(
+    format_convert.router,
+    prefix="/tools/format-convert",
+    tags=["format_convert"],
 )
 api_router.include_router(box_plot.router, prefix="/tools/box-plot", tags=["box_plot"])
 api_router.include_router(tt_time.router, prefix="/tools/tt-time", tags=["tt_time"])

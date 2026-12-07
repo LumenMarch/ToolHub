@@ -28,6 +28,7 @@ TOOL_PERMISSIONS = [
     ("tool:box-plot:use", "使用箱线图工具"),
     ("tool:tt-time:use", "使用测试时间分析工具"),
     ("tool:retest-rate:use", "使用重测率统计工具"),
+    ("tool:format-convert:use", "使用格式转换工具"),
 ]
 
 TOOL_PERMISSION_CODENAMES = [codename for codename, _ in TOOL_PERMISSIONS]

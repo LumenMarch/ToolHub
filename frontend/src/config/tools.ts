@@ -2,6 +2,7 @@ import React from 'react'
 import {
   BarChart3,
   ChartColumn,
+  FileType2,
   FolderTree,
   Images,
   QrCode,
@@ -43,6 +44,7 @@ const ImageToPdf = React.lazy(() => import('../pages/tools/image-to-pdf/index'))
 const BoxPlot = React.lazy(() => import('../pages/tools/box-plot/index'))
 const TtTime = React.lazy(() => import('../pages/tools/tt-time/index'))
 const RetestRate = React.lazy(() => import('../pages/tools/retest-rate/index'))
+const FormatConvert = React.lazy(() => import('../pages/tools/format-convert/index'))
 
 export const toolsConfig: ToolDefinition[] = [
   {
@@ -100,6 +102,17 @@ export const toolsConfig: ToolDefinition[] = [
     path: '/tools/cpk-charts',
     description: '导入测试导出 CSV / Excel，点选测试项查看 CPK 过程能力直方图。',
     component: CpkCharts,
+  },
+  {
+    id: 'format-convert',
+    auditSlug: 'format_convert',
+    category: 'office',
+    permission: 'tool:format-convert:use',
+    name: '格式转换',
+    icon: FileType2,
+    path: '/tools/format-convert',
+    description: 'Word / Excel / PPT / PDF / Markdown 等常用格式互转，服务端处理大文件。',
+    component: FormatConvert,
   },
   {
     id: 'image-to-pdf',
