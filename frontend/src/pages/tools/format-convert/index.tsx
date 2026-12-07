@@ -29,6 +29,75 @@ const formatBytes = (bytes: number) => {
   return `${bytes} B`
 }
 
+const uploadLabel = (status: string, progress: number) => {
+  if (status === 'hashing') return '正在计算文件校验值…'
+  if (status === 'cache-checking') return '正在检查缓存…'
+  return `正在上传 ${progress}%`
+}
+
+const UploadProgress: React.FC<{ status: string; progress: number }> = ({
+  status,
+  progress,
+}) => (
+  <div className="flex flex-col gap-1">
+    <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+      <div
+        className="h-full rounded-full bg-primary transition-[width] duration-300"
+        style={{ width: `${progress}%` }}
+      />
+    </div>
+    <p className="text-xs text-muted-foreground">{uploadLabel(status, progress)}</p>
+  </div>
+)
+
+const TargetHint: React.FC<{ pending: boolean; targets: string[] }> = ({
+  pending,
+  targets,
+}) => {
+  if (pending) return <>正在读取支持的格式…</>
+  if (targets.length === 0) return <>先选择源文件</>
+  return <>可转换为：{targets.map((item) => item.toUpperCase()).join('、')}</>
+}
+
+const ConvertActions: React.FC<{
+  canConvert: boolean
+  converting: boolean
+  downloadName: string | null
+  downloading: boolean
+  onConvert: () => void
+  onDownload: () => void
+}> = ({ canConvert, converting, downloadName, downloading, onConvert, onDownload }) => (
+  <div className="flex flex-wrap items-center gap-2">
+    <Button type="button" onClick={onConvert} disabled={!canConvert}>
+      {converting ? (
+        <Spinner data-icon="inline-start" />
+      ) : (
+        <RefreshCw data-icon="inline-start" />
+      )}
+      {converting ? '转换中…' : '开始转换'}
+    </Button>
+    {downloadName ? (
+      <Button type="button" variant="outline" onClick={onDownload} disabled={downloading}>
+        {downloading ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <Download data-icon="inline-start" />
+        )}
+        下载 {downloadName}
+      </Button>
+    ) : null}
+  </div>
+)
+
+const ConvertHint: React.FC<{ converting: boolean; size?: number }> = ({
+  converting,
+  size,
+}) => {
+  if (converting) return <>服务端转换中，复杂文档可能需要几十秒</>
+  if (size) return <>已完成，文件大小 {formatBytes(size)}</>
+  return <>转换完成后可下载</>
+}
+
 const FormatConvert: React.FC = () => {
   const convert = useFormatConvert()
   const {
@@ -65,21 +134,7 @@ const FormatConvert: React.FC = () => {
           </Field>
 
           {uploading ? (
-            <div className="flex flex-col gap-1">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-300"
-                  style={{ width: `${upload.progress}%` }}
-                />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {upload.status === 'hashing'
-                  ? '正在计算文件校验值…'
-                  : upload.status === 'cache-checking'
-                    ? '正在检查缓存…'
-                    : `正在上传 ${upload.progress}%`}
-              </p>
-            </div>
+            <UploadProgress status={upload.status} progress={upload.progress} />
           ) : null}
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -102,51 +157,22 @@ const FormatConvert: React.FC = () => {
                 </SelectContent>
               </Select>
               <FieldDescription>
-                {formatsQuery.isPending
-                  ? '正在读取支持的格式…'
-                  : targets.length > 0
-                    ? `可转换为：${targets.map((item) => item.toUpperCase()).join('、')}`
-                    : '先选择源文件'}
+                <TargetHint pending={formatsQuery.isPending} targets={targets} />
               </FieldDescription>
             </Field>
 
             <Field>
               <FieldLabel>转换</FieldLabel>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  onClick={() => void convert.convert()}
-                  disabled={!upload.uploadId || !target || busy}
-                >
-                  {converting ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <RefreshCw data-icon="inline-start" />
-                  )}
-                  {converting ? '转换中…' : '开始转换'}
-                </Button>
-                {job?.status === 'done' ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void convert.download()}
-                    disabled={downloading}
-                  >
-                    {downloading ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <Download data-icon="inline-start" />
-                    )}
-                    下载 {job.download_name}
-                  </Button>
-                ) : null}
-              </div>
+              <ConvertActions
+                canConvert={Boolean(upload.uploadId && target && !busy)}
+                converting={converting}
+                downloadName={job?.status === 'done' ? job.download_name : null}
+                downloading={downloading}
+                onConvert={() => void convert.convert()}
+                onDownload={() => void convert.download()}
+              />
               <FieldDescription>
-                {converting
-                  ? '服务端转换中，复杂文档可能需要几十秒'
-                  : job?.status === 'done' && job.size
-                    ? `已完成，文件大小 ${formatBytes(job.size)}`
-                    : '转换完成后可下载'}
+                <ConvertHint converting={converting} size={job?.size} />
               </FieldDescription>
             </Field>
           </div>
