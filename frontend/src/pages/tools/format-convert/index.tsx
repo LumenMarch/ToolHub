@@ -1,8 +1,5 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw } from 'lucide-react'
 
-import api from '@/api/axios'
 import FileDropZone from '@/components/FileDropZone'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -21,37 +18,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { useTusUpload } from '@/hooks/useTusUpload'
-
-interface FormatsResponse {
-  families: Record<string, string>
-  targets: Record<string, string[]>
-  max_bytes: number
-}
-
-interface ConvertJob {
-  job_id: string
-  status: 'running' | 'done' | 'failed'
-  phase: string
-  target: string
-  download_name: string
-  size?: number
-  message?: string
-}
+import { useFormatConvert } from './useFormatConvert'
 
 const ACCEPT =
   '.doc,.docx,.odt,.rtf,.txt,.html,.md,.xls,.xlsx,.ods,.csv,.ppt,.pptx,.odp,.pdf'
-const UPLOADING_STATUSES = new Set([
-  'hashing',
-  'cache-checking',
-  'uploading',
-  'confirming',
-])
-
-const extensionOf = (name: string) => {
-  const dot = name.lastIndexOf('.')
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ''
-}
 
 const formatBytes = (bytes: number) => {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -60,124 +30,21 @@ const formatBytes = (bytes: number) => {
 }
 
 const FormatConvert: React.FC = () => {
-  const upload = useTusUpload()
-  const [file, setFile] = useState<File | null>(null)
-  const [target, setTarget] = useState('')
-  const [jobId, setJobId] = useState<string | null>(null)
-  const [error, setError] = useState('')
-  const [downloading, setDownloading] = useState(false)
-
-  const formatsQuery = useQuery({
-    queryKey: ['format-convert-formats'],
-    queryFn: async () => {
-      const response = await api.get<FormatsResponse>('/tools/format-convert/formats')
-      return response.data
-    },
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const jobQuery = useQuery({
-    queryKey: ['format-convert-job', jobId],
-    queryFn: async () => {
-      const response = await api.get<ConvertJob>(`/tools/format-convert/jobs/${jobId}`)
-      return response.data
-    },
-    enabled: Boolean(jobId),
-    refetchInterval: (query) =>
-      query.state.data?.status === 'running' ? 1000 : false,
-  })
-
-  const job = jobQuery.data ?? null
-  const uploading = UPLOADING_STATUSES.has(upload.status)
-  const converting = job?.status === 'running'
-  const busy = uploading || converting || downloading
-  const ext = file ? extensionOf(file.name) : ''
-  const targets = formatsQuery.data?.targets[ext] ?? []
-
-  const reset = () => {
-    upload.reset()
-    setFile(null)
-    setTarget('')
-    setJobId(null)
-    setError('')
-  }
-
-  const handleSelect = async (nextFile: File) => {
-    reset()
-    const nextExt = extensionOf(nextFile.name)
-    const formats = formatsQuery.data
-    if (!formats || !formats.targets[nextExt]) {
-      setError('不支持的文件格式，请选择 Word / Excel / PPT / PDF / Markdown 等常用文件')
-      return
-    }
-    if (nextFile.size > formats.max_bytes) {
-      setError(`文件超过 ${formatBytes(formats.max_bytes)} 上限`)
-      return
-    }
-    setFile(nextFile)
-    const options = formats.targets[nextExt]
-    // PDF 是最常用的目标格式，存在时优先选中
-    setTarget(options.includes('pdf') ? 'pdf' : (options[0] ?? ''))
-    try {
-      await upload.upload({ file: nextFile, metadata: { filename: nextFile.name } })
-    } catch {
-      // 错误通过 upload.error 展示
-    }
-  }
-
-  const handleConvert = async () => {
-    if (!upload.uploadId || !target) return
-    setError('')
-    setJobId(null)
-    try {
-      const response = await api.post<{ job_id: string }>('/tools/format-convert/jobs', {
-        upload_id: upload.uploadId,
-        target,
-      })
-      setJobId(response.data.job_id)
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' &&
-        err !== null &&
-        'response' in err &&
-        typeof err.response === 'object' &&
-        err.response !== null &&
-        'data' in err.response &&
-        typeof err.response.data === 'object' &&
-        err.response.data !== null &&
-        'detail' in err.response.data &&
-        typeof err.response.data.detail === 'string'
-          ? err.response.data.detail
-          : null
-      setError(detail || '创建转换任务失败')
-    }
-  }
-
-  const handleDownload = async () => {
-    if (!job) return
-    setDownloading(true)
-    setError('')
-    try {
-      const response = await api.get<Blob>(`/tools/format-convert/jobs/${job.job_id}/file`, {
-        responseType: 'blob',
-      })
-      const url = URL.createObjectURL(response.data)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = job.download_name
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-    } catch {
-      setError('下载失败，请重试')
-    } finally {
-      setDownloading(false)
-    }
-  }
-
-  const uploadError = upload.error
-  const jobError = job?.status === 'failed' ? job.message || '转换失败' : ''
-  const message = error || uploadError || jobError
+  const convert = useFormatConvert()
+  const {
+    formatsQuery,
+    upload,
+    file,
+    target,
+    setTarget,
+    job,
+    uploading,
+    converting,
+    busy,
+    targets,
+    downloading,
+    message,
+  } = convert
 
   return (
     <div className="flex flex-col gap-6">
@@ -192,8 +59,8 @@ const FormatConvert: React.FC = () => {
               accept={ACCEPT}
               file={file}
               disabled={busy}
-              onSelect={(nextFile) => void handleSelect(nextFile)}
-              onClear={reset}
+              onSelect={(nextFile) => void convert.selectFile(nextFile)}
+              onClear={convert.reset}
             />
           </Field>
 
@@ -248,7 +115,7 @@ const FormatConvert: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
-                  onClick={() => void handleConvert()}
+                  onClick={() => void convert.convert()}
                   disabled={!upload.uploadId || !target || busy}
                 >
                   {converting ? (
@@ -262,7 +129,7 @@ const FormatConvert: React.FC = () => {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => void handleDownload()}
+                    onClick={() => void convert.download()}
                     disabled={downloading}
                   >
                     {downloading ? (
