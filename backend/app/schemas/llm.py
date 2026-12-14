@@ -60,10 +60,10 @@ class LlmConfigUpdate(BaseModel):
     def _require_absolute_url(cls, value: str | None) -> str | None:
         """校验协议、凭据、目标主机与传输安全。
 
-        管理台覆盖值只能指向运维批准的目标：``LLM_ALLOWED_HOSTS`` 为空时
-        仅允许回环地址；远程主机必须使用 HTTPS 且解析结果不得落在内网/
-        回环/链路本地/保留地址。白名单命中时跳过地址段检查，但仍禁止
-        在 URL 中携带凭据、禁止对远程主机使用明文 HTTP。
+        内网与回环地址（RFC1918/ULA/loopback）允许 HTTP，便于地址随时调整；
+        公网主机必须使用 HTTPS。链路本地（含云元数据地址）、组播和未指定
+        地址一律拒绝。``LLM_ALLOWED_HOSTS`` 是显式运维白名单，命中后跳过
+        上述地址段检查。URL 始终禁止携带凭据。
         """
         if value is None:
             return None
@@ -90,36 +90,34 @@ class LlmConfigUpdate(BaseModel):
             if item.strip()
         }
         approved = host in allowed or (port is not None and f"{host}:{port}" in allowed)
-        if not approved:
-            if not loopback_host and parts.scheme != "https":
-                raise ValueError("远程模型服务地址必须使用 https")
-            if loopback_host:
-                return stripped
-            try:
-                infos = socket.getaddrinfo(
-                    host,
-                    port or (443 if parts.scheme == "https" else 80),
-                    type=socket.SOCK_STREAM,
-                )
-            except OSError as exc:
-                raise ValueError("服务地址无法解析") from exc
-            for info in infos:
-                address = info[4][0].split("%", 1)[0]
-                ip = ipaddress.ip_address(address)
-                if (
-                    ip.is_private
-                    or ip.is_loopback
-                    or ip.is_link_local
-                    or ip.is_reserved
-                    or ip.is_multicast
-                    or ip.is_unspecified
-                ):
-                    raise ValueError(
-                        "服务地址解析到内网/回环/链路本地地址，"
-                        "需由运维加入 LLM_ALLOWED_HOSTS"
-                    )
-        elif not loopback_host and parts.scheme != "https":
-            raise ValueError("远程模型服务地址必须使用 https")
+        # 白名单是显式运维授权：跳过地址段检查
+        if approved:
+            return stripped
+        if loopback_host:
+            return stripped
+        try:
+            infos = socket.getaddrinfo(
+                host,
+                port or (443 if parts.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            raise ValueError("服务地址无法解析") from exc
+
+        addresses = [
+            ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos
+        ]
+        for ip in addresses:
+            if (
+                ip.is_link_local
+                or ip.is_multicast
+                or ip.is_unspecified
+                or ip.is_reserved
+            ):
+                raise ValueError("服务地址指向链路本地/保留地址，不允许作为模型服务")
+        private_only = all(ip.is_private or ip.is_loopback for ip in addresses)
+        if not private_only and parts.scheme != "https":
+            raise ValueError("公网模型服务地址必须使用 https")
         return stripped
 
 
