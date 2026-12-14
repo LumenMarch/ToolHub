@@ -49,7 +49,7 @@ export const FIELD_SPECS: FieldSpec[] = [
   {
     key: 'base_url',
     label: '服务地址',
-    hint: '需带 http:// 前缀；Ollama 协议不用带 /v1',
+    hint: '内网地址可用 http；公网地址必须 https；特殊主机可由运维加入 LLM_ALLOWED_HOSTS',
     envKey: 'baseUrl',
     kind: 'text',
     group: 'connection',

@@ -290,8 +290,21 @@ const ClearSecretKey: React.FC<Pick<FieldProps, 'clearApiKey' | 'onClearApiKeyCh
 
 function readDetail(exc: unknown): string | null {
   const detail = (
-    exc as { response?: { data?: { detail?: { message?: string } | string } } }
+    exc as {
+      response?: {
+        data?: {
+          detail?: string | Array<{ msg?: string }> | { message?: string }
+        }
+      }
+    }
   )?.response?.data?.detail;
   if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => item?.msg)
+      .filter((msg): msg is string => typeof msg === 'string')
+      .map((msg) => msg.replace(/^Value error,\s*/, ''));
+    return messages.length > 0 ? messages.join('；') : null;
+  }
   return detail?.message ?? null;
 }

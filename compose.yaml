@@ -40,6 +40,7 @@ services:
       JOB_QUEUE_BACKEND: rq
       INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      LLM_ALLOWED_HOSTS: ${LLM_ALLOWED_HOSTS:-}
     depends_on:
       postgres:
         condition: service_healthy
