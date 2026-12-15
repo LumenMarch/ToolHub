@@ -422,25 +422,28 @@ export function getFiltered(state: OppState): MergeItem[] {
     byQ = new Map<string, MergeItem[]>();
     sub.set(keyB, byQ);
   }
-  const hit = byQ.get(q);
+  const cacheKey = `${state.excludeFail ? '1' : '0'}|${q}`;
+  const hit = byQ.get(cacheKey);
   if (hit) return hit;
-  let out: MergeItem[];
-  if (!q) {
-    out = merged;
-  } else {
+  let out = merged;
+  if (state.excludeFail) {
+    // 去除不良时同时隐藏表头带 ERROR 的异常列；NO DATA 项不受影响
+    out = out.filter((m) => !/ERROR/i.test(m.name));
+  }
+  if (q) {
     // 使用 grep 兼容层：非法正则回落为 includes
     try {
       const sanitized = q.replace(/^\s*\(\?i\)\s*/, '');
       const re = new RegExp(sanitized, 'i');
-      out = merged.filter((m) => re.test(m.name));
+      out = out.filter((m) => re.test(m.name));
     } catch {
       const low = q.toLowerCase();
-      out = merged.filter((m) => m.name.toLowerCase().includes(low));
+      out = out.filter((m) => m.name.toLowerCase().includes(low));
     }
   }
   // 只保留最近一次查询结果：逐字输入时避免缓存随中间状态无限增长
-  if (byQ.size > 0 && !byQ.has(q)) byQ.clear();
-  byQ.set(q, out);
+  if (byQ.size > 0 && !byQ.has(cacheKey)) byQ.clear();
+  byQ.set(cacheKey, out);
   return out;
 }
 
