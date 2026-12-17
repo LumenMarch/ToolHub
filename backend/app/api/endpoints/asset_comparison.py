@@ -14,7 +14,6 @@ from concurrent.futures import (
 from concurrent.futures import (
     TimeoutError as FutureTimeoutError,
 )
-from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 
@@ -33,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.core.auth import require_tool_permission
+from app.core.clock import now_local
 from app.core.config import settings
 from app.models.user import User
 from app.schemas.asset_comparison import (
@@ -186,7 +186,7 @@ async def scan_uploaded_files_by_ids(
 
     scan_id = uuid.uuid4().hex
     scan_expires_at = (
-        datetime.now().timestamp() + settings.ASSET_COMPARISON_JOB_TTL_HOURS * 3600
+        now_local().timestamp() + settings.ASSET_COMPARISON_JOB_TTL_HOURS * 3600
     )
     scan_dir = task_artifact_store.ensure_task(
         user_id=current_user.id,
@@ -262,7 +262,7 @@ async def scan_uploaded_files_by_ids(
         raise
 
     # 扫描匹配
-    current_date = datetime.now()
+    current_date = now_local()
     this_month_str = current_date.strftime("%Y%m")
     last_month_date = current_date - relativedelta(months=1)
     last_month_str = last_month_date.strftime("%Y%m")
@@ -773,7 +773,7 @@ _RAW_SOURCE_MODULES = {"ff", "nn", "sfc", "cc"}
 
 
 def _module_export_definition(module_key: str):
-    current_date = datetime.now()
+    current_date = now_local()
     this_month = current_date.strftime("%Y%m")
     last_month = (current_date - relativedelta(months=1)).strftime("%Y%m")
 
@@ -852,7 +852,7 @@ def _build_module_job_artifact(
 
 
 def _build_raw_job_artifact(summary: dict, job_dir: Path) -> dict:
-    current_date = datetime.now()
+    current_date = now_local()
     this_month_str = current_date.strftime("%Y%m")
     last_month_str = (current_date - relativedelta(months=1)).strftime("%Y%m")
     raw_buffer = _build_raw_data_xlsx(summary, this_month_str, last_month_str)
@@ -1811,7 +1811,7 @@ def _build_complete_export(
         ns = summary.get("ns")
         cn = summary.get("cn")
 
-        current_date = datetime.now()
+        current_date = now_local()
         this_month_str = current_date.strftime("%Y%m")
         last_month_date = current_date - relativedelta(months=1)
         last_month_str = last_month_date.strftime("%Y%m")

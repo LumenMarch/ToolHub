@@ -1,8 +1,12 @@
 import os  # noqa: E402, I001, UP015, F401
-from datetime import datetime  # noqa: E402, I001, UP015, F401
+from app.core.clock import now_local  # noqa: E402, I001, UP015, F401
 
 import openpyxl  # noqa: E402, I001, UP015, F401
 import polars as pl  # noqa: E402, I001, UP015, F401
+from app.services.asset_comparison.excel_headers import (
+    find_header_row,
+    rename_with_header,
+)
 from app.services.asset_comparison.excel_writer import new_workbook, write_section
 from loguru import logger  # noqa: E402, I001, UP015, F401
 
@@ -71,24 +75,20 @@ class Finance_Finance:
             else:
                 df_eager = pl.read_excel(path, infer_schema_length=0)
 
-            # 檢查表頭中是否包含空值
-            header_row = df_eager.columns
-            if any(
-                cell is None or "__UNNAMED__" in str(cell).strip()
-                for cell in header_row
-            ):
-                # 如果需要重新設置表頭，使用第一行數據作為表頭
-                new_columns = [
-                    str(col).strip() if col is not None else f"col_{i}"
-                    for i, col in enumerate(df_eager.row(0))
-                ]
-                df_eager = df_eager.slice(1).rename(
-                    {
-                        old: new
-                        for old, new in zip(df_eager.columns, new_columns, strict=False)
-                    }
+            # 表頭行不在第一行時（例如首行是報表標題），查找包含資產編號的表頭行
+            if "資產編號" not in df_eager.columns:
+                header_row = find_header_row(df_eager, ("資產編號",))
+                if header_row is None:
+                    raise ValueError(
+                        f"未在文件 {os.path.basename(path)} 中找到完整表頭"
+                    )
+                row_values = df_eager.row(header_row)
+                df_eager = rename_with_header(
+                    df_eager.slice(header_row + 1), row_values
                 )
-                print(f"文件 {os.path.basename(path)} 的表頭包含空值，已重新設置")
+                logger.info(
+                    f"文件 {os.path.basename(path)} 的表頭已按第 {header_row + 2} 行重新設置"
+                )
 
             # 自动去除资产编号列末尾的点号
             if "資產編號" in df_eager.columns:
@@ -250,7 +250,7 @@ class Finance_Finance:
             ):
                 return
 
-            current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            current_time = now_local().strftime("%Y-%m-%d %H:%M:%S")
 
             # 使用 DataFrame 構建查詢
             new_df_query = (

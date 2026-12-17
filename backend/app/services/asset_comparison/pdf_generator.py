@@ -8,7 +8,7 @@ PDF生成模块
 
 import logging  # noqa: E402, I001, UP015, F401
 import os  # noqa: E402, I001, UP015, F401
-from datetime import datetime  # noqa: E402, I001, UP015, F401
+from app.core.clock import now_local  # noqa: E402, I001, UP015, F401
 from pathlib import Path  # noqa: E402, I001, UP015, F401
 from threading import Lock  # noqa: E402, I001, UP015, F401
 from time import perf_counter  # noqa: E402, I001, UP015, F401
@@ -395,7 +395,7 @@ class RawDataToPDFConverter:
             story.append(Spacer(1, 10 * mm))
 
             # 添加生成时间
-            current_time = datetime.now().strftime("%Y年%m月%d日 %H:%M:%S")
+            current_time = now_local().strftime("%Y年%m月%d日 %H:%M:%S")
             time_text = f"生成时间：{current_time}"
             story.append(Paragraph(time_text, self.body_style))
             story.append(Spacer(1, 15 * mm))
@@ -552,7 +552,7 @@ def excel_sheet_to_pdf(excel_path, sheet_name, pdf_path=None):
     try:
         # 如果没有指定pdf_path，自动生成带日期和sheet名称的文件名
         if pdf_path is None:
-            current_date = datetime.now().strftime("%Y%m%d")
+            current_date = now_local().strftime("%Y%m%d")
             base_name = os.path.splitext(os.path.basename(excel_path))[0]
             pdf_path = f"{base_name}_{sheet_name}_{current_date}.pdf"
 
@@ -680,7 +680,7 @@ def excel_sheet_to_pdf(excel_path, sheet_name, pdf_path=None):
         story.append(Paragraph(sheet_name, title_style))
 
         # 添加生成时间
-        current_time = datetime.now().strftime("%Y年%m月%d日 %H:%M:%S")
+        current_time = now_local().strftime("%Y年%m月%d日 %H:%M:%S")
         time_style = ParagraphStyle(
             "TimeStyle",
             fontSize=10,
