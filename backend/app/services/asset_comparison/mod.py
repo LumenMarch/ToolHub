@@ -1,17 +1,16 @@
-from datetime import datetime  # noqa: E402, I001, UP015, F401
-
+from app.core.clock import now_local  # noqa: E402, I001, UP015, F401
 from dateutil.relativedelta import relativedelta  # noqa: E402, I001, UP015, F401
 from openpyxl import Workbook
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # noqa: E402, I001, UP015, F401
 
-current_date = datetime.now()
-this_month_str = current_date.strftime("%Y%m")
-last_month_date = current_date - relativedelta(months=1)
-last_month_str = last_month_date.strftime("%Y%m")
-
 
 def create_excel_template(SAVE_ALL_PATH):
+    current_date = now_local()
+    this_month_str = current_date.strftime("%Y%m")
+    last_month_date = current_date - relativedelta(months=1)
+    last_month_str = last_month_date.strftime("%Y%m")
+
     columnes_a = ["", "", "", "", "", "", ""]
     Default_data = [
         ["", "", "OK", "差異確認OK", "待跟进", "異常", ""],

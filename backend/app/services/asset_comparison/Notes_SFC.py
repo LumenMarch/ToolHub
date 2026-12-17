@@ -1,9 +1,14 @@
 import os  # noqa: E402, I001, UP015, F401
-from datetime import datetime  # noqa: E402, I001, UP015, F401
+from app.core.clock import now_local  # noqa: E402, I001, UP015, F401
 
 import openpyxl  # noqa: E402, I001, UP015, F401
 import polars as pl  # noqa: E402, I001, UP015, F401
 import xlrd  # noqa: E402, I001, UP015, F401
+from app.services.asset_comparison.excel_headers import (
+    find_header_row,
+    rename_with_header,
+    unique_header_names,
+)
 from app.services.asset_comparison.excel_writer import (  # noqa: E402, I001, UP015, F401
     new_workbook,
     write_section,
@@ -69,48 +74,28 @@ class Notes_SFC:
                 return df_polars.select(non_null_cols)
 
             # 如果表頭不正確，嘗試查找正確的表頭行
-            for i in range(min(5, len(df_polars))):
-                row_values = df_polars.row(i)
-                clean_columns = {
-                    str(col).strip() for col in row_values if col is not None
-                }
-                if required_columns.intersection(clean_columns):
-                    new_columns = [
-                        str(col).strip() if col is not None else f"col_{j}"
-                        for j, col in enumerate(row_values)
-                    ]
-                    df_polars = df_polars.slice(i + 1).rename(
-                        {
-                            old: new
-                            for old, new in zip(
-                                df_polars.columns, new_columns, strict=False
-                            )
-                        }
+            header_row = find_header_row(df_polars, required_columns)
+            if header_row is not None:
+                row_values = df_polars.row(header_row)
+                df_polars = rename_with_header(
+                    df_polars.slice(header_row + 1), row_values
+                )
+                # 自动去除资产编号列末尾的点号
+                if "资产编号" in df_polars.columns:
+                    df_polars = df_polars.with_columns(
+                        [pl.col("资产编号").str.strip_chars_end(".").alias("资产编号")]
                     )
-                    # 自动去除资产编号列末尾的点号
-                    if "资产编号" in df_polars.columns:
-                        df_polars = df_polars.with_columns(
-                            [
-                                pl.col("资产编号")
-                                .str.strip_chars_end(".")
-                                .alias("资产编号")
-                            ]
-                        )
-                    if "資產編號" in df_polars.columns:
-                        df_polars = df_polars.with_columns(
-                            [
-                                pl.col("資產編號")
-                                .str.strip_chars_end(".")
-                                .alias("資產編號")
-                            ]
-                        )
-                    # 移除全空列並返回 DataFrame
-                    non_null_cols = [
-                        col
-                        for col in df_polars.columns
-                        if not df_polars[col].is_null().all()
-                    ]
-                    return df_polars.select(non_null_cols)
+                if "資產編號" in df_polars.columns:
+                    df_polars = df_polars.with_columns(
+                        [pl.col("資產編號").str.strip_chars_end(".").alias("資產編號")]
+                    )
+                # 移除全空列並返回 DataFrame
+                non_null_cols = [
+                    col
+                    for col in df_polars.columns
+                    if not df_polars[col].is_null().all()
+                ]
+                return df_polars.select(non_null_cols)
 
             # 如果都不行，拋出錯誤
             raise ValueError(f"未在文件 {os.path.basename(path)} 中找到完整表頭")
@@ -122,7 +107,9 @@ class Notes_SFC:
                 try:
                     wb = xlrd.open_workbook(path)
                     sheet = wb.sheet_by_index(0)
-                    headers = [sheet.cell_value(0, c) for c in range(sheet.ncols)]
+                    headers = unique_header_names(
+                        [sheet.cell_value(0, c) for c in range(sheet.ncols)]
+                    )
                     data_rows = []
                     for r in range(1, sheet.nrows):
                         row = [sheet.cell_value(r, c) for c in range(sheet.ncols)]
@@ -216,10 +203,10 @@ class Notes_SFC:
                     normalized_data.append(normalized_row[:max_cols])
 
                 # 創建 Polars DataFrame，显式指定所有列为字符串类型避免类型推断错误
+                column_names = unique_header_names(headers)
                 if normalized_data:
                     df_dict = {}
-                    for i, header in enumerate(headers):
-                        column_name = str(header).strip() if header else f"col_{i}"
+                    for i, column_name in enumerate(column_names):
                         # 确保所有值都转为字符串，避免类型推断问题
                         df_dict[column_name] = [
                             str(row[i]) if i < len(row) and row[i] is not None else ""
@@ -231,10 +218,7 @@ class Notes_SFC:
                     df_polars = pl.DataFrame(df_dict, schema=schema)
                 else:
                     # 如果沒有數據行，創建空的 DataFrame
-                    df_dict = {
-                        str(header).strip() if header else f"col_{i}": []
-                        for i, header in enumerate(headers)
-                    }
+                    df_dict = {name: [] for name in column_names}
                     schema = {col: pl.String for col in df_dict.keys()}
                     df_polars = pl.DataFrame(df_dict, schema=schema)
 
@@ -379,7 +363,7 @@ class Notes_SFC:
 
     def Save_Notes_SFC_Comparison(self, output_path):
         """保存Notes與SFC比較結果為Excel文件"""
-        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        current_time = now_local().strftime("%Y-%m-%d %H:%M:%S")
         try:
             if not self.Notes_new_assets and not self.Notes_removed_assets:
                 return

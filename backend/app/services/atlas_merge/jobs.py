@@ -26,6 +26,7 @@ from fastapi import Request
 from loguru import logger
 from sqlalchemy import delete, select, update
 
+from app.core.clock import now_local
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.atlas_merge_job import AtlasMergeJob
@@ -177,7 +178,7 @@ class AtlasMergeJobRegistry:
                 archive_root,
                 progress=self._make_progress(job_id, snapshot.user_id),
             )
-            timestamp = datetime.now().strftime("%Y%m%d")
+            timestamp = now_local().strftime("%Y%m%d")
             if snapshot.export_format == "insight":
                 output = insight_csv_text(report).encode("utf-8")
                 filename = f"unit_archive_merged_insight_{timestamp}.csv"

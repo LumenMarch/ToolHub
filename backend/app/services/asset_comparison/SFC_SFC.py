@@ -1,9 +1,10 @@
 import os  # noqa: E402, I001, UP015, F401
-from datetime import datetime  # noqa: E402, I001, UP015, F401
+from app.core.clock import now_local  # noqa: E402, I001, UP015, F401
 
 import openpyxl  # noqa: E402, I001, UP015, F401
 import polars as pl  # noqa: E402, I001, UP015, F401
 import xlrd  # noqa: E402, I001, UP015, F401
+from app.services.asset_comparison.excel_headers import unique_header_names
 from app.services.asset_comparison.excel_writer import (  # noqa: E402, I001, UP015, F401
     new_workbook,
     write_section,
@@ -114,15 +115,10 @@ class SFC_SFC:
                     normalized_data.append(cleaned_row[:max_cols])
 
                 # 創建 Polars DataFrame
+                column_names = unique_header_names(headers)
                 if normalized_data:
                     df_dict = {}
-                    for i, header in enumerate(headers):
-                        # 處理表頭的空值
-                        column_name = (
-                            str(header).strip()
-                            if header is not None and str(header).strip()
-                            else f"col_{i}"
-                        )
+                    for i, column_name in enumerate(column_names):
                         # 處理數據列的空值
                         column_data = []
                         for row in normalized_data:
@@ -141,15 +137,7 @@ class SFC_SFC:
                     df = pl.DataFrame(df_dict)
                 else:
                     # 如果沒有數據行，創建空的 DataFrame
-                    df_dict = {}
-                    for i, header in enumerate(headers):
-                        column_name = (
-                            str(header).strip()
-                            if header is not None and str(header).strip()
-                            else f"col_{i}"
-                        )
-                        df_dict[column_name] = []
-                    df = pl.DataFrame(df_dict)
+                    df = pl.DataFrame({name: [] for name in column_names})
 
                 logger.info(f"HTML解析成功，原始数据行数: {len(df)}")
 
@@ -165,7 +153,9 @@ class SFC_SFC:
                     logger.info(f".xls 文件使用 xlrd 讀取: {os.path.basename(path)}")
                     wb = xlrd.open_workbook(path)
                     sheet = wb.sheet_by_index(0)
-                    headers = [sheet.cell_value(0, c) for c in range(sheet.ncols)]
+                    headers = unique_header_names(
+                        [sheet.cell_value(0, c) for c in range(sheet.ncols)]
+                    )
                     data_rows = []
                     for r in range(1, sheet.nrows):
                         row = [sheet.cell_value(r, c) for c in range(sheet.ncols)]
@@ -239,14 +229,10 @@ class SFC_SFC:
                         cleaned_row + [""] * (max_cols - len(cleaned_row))
                         normalized_data.append(cleaned_row[:max_cols])
 
+                    column_names = unique_header_names(headers)
                     if normalized_data:
                         df_dict = {}
-                        for i, header in enumerate(headers):
-                            column_name = (
-                                str(header).strip()
-                                if header is not None and str(header).strip()
-                                else f"col_{i}"
-                            )
+                        for i, column_name in enumerate(column_names):
                             column_data = []
                             for row in normalized_data:
                                 if i < len(row):
@@ -261,15 +247,7 @@ class SFC_SFC:
                             df_dict[column_name] = column_data
                         df = pl.DataFrame(df_dict)
                     else:
-                        df_dict = {}
-                        for i, header in enumerate(headers):
-                            column_name = (
-                                str(header).strip()
-                                if header is not None and str(header).strip()
-                                else f"col_{i}"
-                            )
-                            df_dict[column_name] = []
-                        df = pl.DataFrame(df_dict)
+                        df = pl.DataFrame({name: [] for name in column_names})
 
                     logger.info(f"HTML回退解析成功，原始数据行数: {len(df)}")
                 except Exception as html_error:
@@ -429,7 +407,7 @@ class SFC_SFC:
 
     def Save_SFC_SFC_Comparison(self, output_path):
         """保存SFC比較結果為Excel文件"""
-        current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        current_time = now_local().strftime("%Y-%m-%d %H:%M:%S")
         try:
             if not self.new_assets and not self.removed_assets:
                 return

@@ -1,5 +1,4 @@
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import quote
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.core.auth import require_tool_permission
+from app.core.clock import now_local
 from app.models.user import User
 from app.schemas.attendance import (
     AttendanceAnalyzeResponse,
@@ -77,7 +77,7 @@ def _delete_owned_uploads(req: AttendanceUploadRequest, user_id: int) -> None:
 
 def _build_download_response(content: bytes, filename: str) -> Response:
     encoded_filename = quote(filename)
-    ascii_filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    ascii_filename = f"attendance_{now_local().strftime('%Y%m%d_%H%M%S')}.xlsx"
     content_disposition = (
         f'attachment; filename="{ascii_filename}"; '
         f"filename*=UTF-8''{encoded_filename}"
@@ -91,7 +91,7 @@ def _build_download_response(content: bytes, filename: str) -> Response:
 
 def _build_download_file_response(file_path: Path, filename: str) -> FileResponse:
     encoded_filename = quote(filename)
-    ascii_filename = f"attendance_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    ascii_filename = f"attendance_{now_local().strftime('%Y%m%d_%H%M%S')}.xlsx"
     content_disposition = (
         f'attachment; filename="{ascii_filename}"; '
         f"filename*=UTF-8''{encoded_filename}"
@@ -141,7 +141,7 @@ def process_attendance(
     # 处理完成后删除源上传，避免磁盘泄漏
     _delete_owned_uploads(req, current_user.id)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = now_local().strftime("%Y%m%d_%H%M%S")
     filename = f"出勤整理_完整_{timestamp}.xlsx"
     return _build_download_response(output, filename)
 
@@ -175,7 +175,7 @@ def analyze_attendance(
     elapsed = perf_counter() - start_time
     logger.info(f"考勤整理 analyze 完成，总耗时 {elapsed:.3f}s")
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = now_local().strftime("%Y%m%d_%H%M%S")
     filename = f"出勤整理_完整_{timestamp}.xlsx"
     # 处理已完成，源上传不再需要；持久化缓存结果失败也不应导致上传泄漏
     _delete_owned_uploads(req, current_user.id)
