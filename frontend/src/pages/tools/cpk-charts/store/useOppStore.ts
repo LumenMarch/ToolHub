@@ -232,8 +232,13 @@ export const useOppStore = create<OppStore>()(
           }
         }
       },
-      setDatasetB: (ds) => set((s) => ({ datasetB: ds, settings: clearManualLimits(s.settings) })),
-      setCompareMode: (v) => set({ compareMode: v }),
+      setDatasetB: (ds) =>
+        set((s) => ({
+          datasetB: ds,
+          ...(ds ? {} : { compareMode: false }),
+          settings: clearManualLimits(s.settings),
+        })),
+      setCompareMode: (v) => set({ compareMode: v && Boolean(get().datasetB) }),
       setLoading: (v) => set({ loading: v }),
       setProgress: (v) => set({ progress: v }),
       setComputing: (v) => set({ computing: v }),
@@ -337,7 +342,7 @@ export const useOppStore = create<OppStore>()(
             ),
           }));
         }
-        set({ fileA: null, datasetA: null, fileNameA: '', progress: 0 });
+        set({ fileA: null, datasetA: null, fileNameA: '', progress: 0, compareMode: false });
       },
       clearFileB: () => {
         uploadAbortB?.();
@@ -351,7 +356,7 @@ export const useOppStore = create<OppStore>()(
             ),
           }));
         }
-        set({ fileB: null, datasetB: null, fileNameB: '', progress: 0 });
+        set({ fileB: null, datasetB: null, fileNameB: '', progress: 0, compareMode: false });
       },
       reset: () => {
         uploadAbortA?.();
@@ -372,10 +377,16 @@ export const useOppStore = create<OppStore>()(
         query: state.query,
         selectedName: state.selectedName,
         corrYName: state.corrYName,
-        compareMode: state.compareMode,
         excludeFail: state.excludeFail,
         excludeNoLimits: state.excludeNoLimits,
         itemScope: state.itemScope,
+      }),
+      // 数据集不持久化，刷新后不存在可对比的两个文件；旧缓存里的 compareMode=true 必须清掉，
+      // 否则单文件上传后既不显示对比切换按钮，也会把累加模式隐藏。
+      merge: (persisted, current) => ({
+        ...current,
+        ...(persisted as Partial<OppState>),
+        compareMode: false,
       }),
     },
   ),
