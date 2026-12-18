@@ -31,7 +31,7 @@ class BoxPlotAnalyzeRequest(BaseModel):
     )
     exclude_fail: bool = Field(
         default=True,
-        description="排除 Test Pass/Fail Status 为 FAIL 的行；默认开启",
+        description="去除 Test Pass/Fail Status 不为 PASS 的行；默认开启",
     )
 
 
@@ -43,6 +43,10 @@ class BoxPlotGroupValuesRequest(BaseModel):
     time_unit: Literal["day", "shift", "hour"] | None = Field(
         default=None,
         description="时间列分组粒度；非时间列省略",
+    )
+    exclude_fail: bool = Field(
+        default=True,
+        description="去除 Test Pass/Fail Status 不为 PASS 的行；默认开启",
     )
 
 
@@ -95,7 +99,7 @@ class GroupStatModel(BaseModel):
     whisker_low: float
     whisker_high: float
     outlier_count: int
-    # 渲染用离群点（每组上限 500），完整数量看 outlier_count
+    # 渲染用离群点（每组上限 100），完整数量看 outlier_count
     outliers: list[float]
 
 

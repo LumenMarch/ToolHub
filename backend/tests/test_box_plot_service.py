@@ -17,6 +17,8 @@ from app.services.boxplot.service import (
     MAX_GROUPS,
     BoxPlotValidationError,
     compute_groups,
+    filter_fail_rows,
+    find_fail_status_column,
     list_group_values,
     read_tabular,
     scan_columns,
@@ -296,3 +298,95 @@ def test_compute_groups_rejects_non_time_column_for_time_unit():
     df = _time_df()
     with pytest.raises(BoxPlotValidationError, match="无法解析为时间"):
         compute_groups(df, "Power", "Site", time_unit="day")
+
+
+# ---------- 去除不良（与测试时间分析口径一致） ----------
+
+
+def test_filter_fail_rows_keeps_only_pass_and_empty_statuses():
+    """勾选去除不良时，空值/空串/大小写不敏感 PASS 保留，其余非空状态全部排除。"""
+    df = pl.DataFrame(
+        {
+            "Station ID": ["S1", "S2", "S3", "S4", "S5", "S6", "S7"],
+            "Test Pass/Fail Status": [
+                "PASS",
+                "pass",
+                " PASS ",
+                "",
+                None,
+                "FAIL",
+                "NG",
+            ],
+        }
+    )
+    filtered, excluded = filter_fail_rows(df, "Test Pass/Fail Status")
+
+    assert excluded == 2
+    assert filtered["Station ID"].to_list() == ["S1", "S2", "S3", "S4", "S5"]
+
+
+def test_find_fail_status_column_prefers_test_pass_fail_status():
+    df = pl.DataFrame(
+        {
+            "Status": ["PASS"],
+            "Test Pass/Fail Status": ["PASS"],
+        }
+    )
+    assert find_fail_status_column(df) == "Test Pass/Fail Status"
+
+
+def test_filtered_group_values_follows_exclude_fail_toggle():
+    """分组值列表应随去除不良状态动态变化：只有不良行的分组被移除。"""
+    df = pl.DataFrame(
+        {
+            "Station ID": ["S1", "S1", "S2", "S2"],
+            "Test Pass/Fail Status": ["PASS", "FAIL", "FAIL", "FAIL"],
+            "Power": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+
+    raw_values, _, _ = list_group_values(df, "Station ID")
+    assert raw_values == ["S1", "S2"]
+
+    filtered, excluded = filter_fail_rows(df, "Test Pass/Fail Status")
+    assert excluded == 3
+    values, total, truncated = list_group_values(filtered, "Station ID")
+    assert values == ["S1"]
+    assert total == 1
+    assert truncated is False
+
+
+def test_group_values_sorted_by_station_number():
+    """Station ID 分组按数字升序（2 < 10 < 15），与测试时间分析展示顺序一致。"""
+    df = pl.DataFrame(
+        {
+            "Station ID": [
+                "FLDG_FQ3-4FT-01B_15_HILO1",
+                "FLDG_FQ3-4FT-01B_2_HILO1",
+                "FLDG_FQ3-4FT-01B_10_HILO1",
+                "Site-A",
+            ],
+            "Power": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    values, _, _ = list_group_values(df, "Station ID")
+    assert values == [
+        "FLDG_FQ3-4FT-01B_2_HILO1",
+        "FLDG_FQ3-4FT-01B_10_HILO1",
+        "FLDG_FQ3-4FT-01B_15_HILO1",
+        "Site-A",
+    ]
+    stats, _, _ = compute_groups(df, "Power", "Station ID")
+    assert [stat.name for stat in stats] == values
+
+
+def test_compute_groups_caps_rendered_outliers_but_keeps_count():
+    """回传的离群点最多 100 个（与测试时间分析一致），完整数量保留在 outlier_count。"""
+    df = pl.DataFrame(
+        {"value": [float(i) for i in range(500)] + [10000.0 + i for i in range(101)]}
+    )
+    stats, _, _ = compute_groups(df, "value")
+    stat = stats[0]
+    assert stat.outlier_count == 101
+    assert len(stat.outliers) == 100
+    assert stat.outliers[0] == 10000.0

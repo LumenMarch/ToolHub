@@ -19,6 +19,8 @@ from pathlib import Path
 
 import polars as pl
 
+from app.services.station_number import format_station_number
+
 # Tukey fences 的 IQR 乘数（1.5×IQR），业界标准
 IQR_FACTOR = 1.5
 # R7：Hyndman-Fan type 7（numpy / Excel QUARTILE.INC / polars linear）
@@ -28,8 +30,9 @@ QUARTILE_METHOD_LABELS = {
     "R7": "R7 (linear)",
     "JMP": "JMP Type 6",
 }
-# 每组回传的离群点上限：仅用于渲染，超出部分只计入 outlier_count
-MAX_OUTLIERS_PER_GROUP = 500
+# 每组回传的离群点上限：仅用于渲染，超出部分只计入 outlier_count。
+# 与测试时间分析保持一致取 100，避免大量离群点生成数万个 SVG 节点拖满浏览器 CPU。
+MAX_OUTLIERS_PER_GROUP = 100
 # 分组上限：防止基数过大的分组列把响应与渲染撑爆。
 # 测试系统导出按机台/工位分组常达数十至上百组（如 Keysight 导出按
 # Station ID 分组），故放宽；离群点另有 MAX_OUTLIERS_PER_GROUP 兜底。
@@ -76,8 +79,8 @@ _FAIL_STATUS_COLUMN_RE = re.compile(
     r"(?:test\s*)?pass\s*/\s*fail\s*status|test\s*status|^status$",
     re.IGNORECASE,
 )
-# 仅排除明确失败；PASS、空值及其它状态保持原样
-_FAIL_STATUS_VALUES = ("FAIL",)
+# 去除不良时保留的状态：空值与非空时的 PASS（大小写不敏感）
+_PASS_STATUS_VALUES = ("", "PASS")
 
 
 @dataclass(frozen=True)
@@ -329,12 +332,16 @@ def find_fail_status_column(df: pl.DataFrame) -> str | None:
 
 
 def filter_fail_rows(df: pl.DataFrame, status_col: str) -> tuple[pl.DataFrame, int]:
-    """排除状态值为 FAIL 的行（大小写与首尾空白不敏感）。
+    """按「Test Pass/Fail Status != PASS」去除不良行，与测试时间分析口径一致。
 
-    返回 (过滤后的表, 排除行数)；空值与其它状态不计入排除。
+    - 空值 / 空白字符串 / 大小写不敏感的 PASS 保留；
+    - 其余非空状态（FAIL、NG、ABORT 等）一律排除。
+
+    返回 (过滤后的表, 排除行数)。
     """
     status = df[status_col].cast(pl.Utf8).str.strip_chars().str.to_uppercase()
-    mask = status.is_in(list(_FAIL_STATUS_VALUES)).fill_null(False)
+    keep = status.is_null() | status.is_in(list(_PASS_STATUS_VALUES)).fill_null(False)
+    mask = ~keep
     count = int(mask.sum())
     if count == 0:
         return df, 0
@@ -383,7 +390,11 @@ def list_group_values(
     if group_col not in df.columns:
         raise BoxPlotValidationError(f"分组列 '{group_col}' 不存在")
     keys = _group_keys(df, group_col, time_unit)
-    unique = [str(value) for value in keys.unique().sort().to_list()]
+    unique = [str(value) for value in keys.unique().to_list()]
+    if time_unit is None:
+        unique.sort(key=_group_sort_key)
+    else:
+        unique.sort()
     total = len(unique)
     truncated = total > MAX_GROUP_VALUE_OPTIONS
     return unique[:MAX_GROUP_VALUE_OPTIONS], total, truncated
@@ -454,7 +465,7 @@ def compute_groups(
     if usable.height == 0:
         raise BoxPlotValidationError(f"数值列 '{value_col}' 不含有效数值")
 
-    key_counts = usable.group_by("_key").len().sort("_key")
+    key_counts = usable.group_by("_key").len()
     if key_counts.height > MAX_GROUPS:
         if time_unit is not None:
             raise BoxPlotValidationError(
@@ -465,11 +476,24 @@ def compute_groups(
             f"分组过多（{key_counts.height} 组），上限为 {MAX_GROUPS} 组"
         )
 
+    ordered_keys = [str(key) for key in key_counts["_key"].to_list()]
+    if time_unit is None:
+        ordered_keys.sort(key=_group_sort_key)
+    else:
+        ordered_keys.sort()
     stats = [
-        _summarize(usable.filter(pl.col("_key") == key)["_value"], str(key), method)
-        for key in key_counts["_key"].to_list()
+        _summarize(usable.filter(pl.col("_key") == key)["_value"], key, method)
+        for key in ordered_keys
     ]
     return stats, used_rows, total_rows - used_rows
+
+
+def _group_sort_key(value: str) -> tuple[int, int, str]:
+    """非时间分组排序：按 Station 数字升序，非数字分组排在其后（与测试时间分析一致）。"""
+    number = format_station_number(value)
+    if number.isdigit():
+        return (0, int(number), value)
+    return (1, 0, value)
 
 
 def _quantile(sorted_values: pl.Series, p: float, method: str) -> float:

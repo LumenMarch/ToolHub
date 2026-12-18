@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import polars as pl
 from fastapi import APIRouter, Depends, HTTPException, Request
 from loguru import logger
 from sqlalchemy.orm import Session
@@ -69,6 +70,17 @@ def _get_owned_file_path(upload_id: str, user_id: int) -> tuple[Path, str]:
 
 def _parse_or_400(exc: BoxPlotValidationError) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
+
+
+def _apply_fail_filter(
+    df: pl.DataFrame, exclude_fail: bool
+) -> tuple[pl.DataFrame, str | None, int]:
+    """统一 analyze 与 group-values 的状态列映射与不良行过滤。"""
+    fail_column = find_fail_status_column(df)
+    if exclude_fail and fail_column is not None:
+        filtered, excluded = filter_fail_rows(df, fail_column)
+        return filtered, fail_column, excluded
+    return df, fail_column, 0
 
 
 @router.post("/columns", response_model=ColumnsResponse)
@@ -140,8 +152,11 @@ def preview_group_values(
         raise _parse_or_400(exc) from exc
 
     df, _ = exclude_atlas_meta_rows(df)
+    analysis_df, _, _ = _apply_fail_filter(df, req.exclude_fail)
     try:
-        values, total, truncated = list_group_values(df, req.group_col, req.time_unit)
+        values, total, truncated = list_group_values(
+            analysis_df, req.group_col, req.time_unit
+        )
     except BoxPlotValidationError as exc:
         raise _parse_or_400(exc) from exc
     return GroupValuesResponse(values=values, total=total, truncated=truncated)
@@ -162,12 +177,9 @@ def analyze_box_plot(
         raise _parse_or_400(exc) from exc
 
     df, _ = exclude_atlas_meta_rows(df)
-
-    fail_column = find_fail_status_column(df)
-    analysis_df = df
-    excluded_fail_rows = 0
-    if req.exclude_fail and fail_column is not None:
-        analysis_df, excluded_fail_rows = filter_fail_rows(df, fail_column)
+    analysis_df, fail_column, excluded_fail_rows = _apply_fail_filter(
+        df, req.exclude_fail
+    )
 
     try:
         stats, used_rows, skipped_rows = compute_groups(

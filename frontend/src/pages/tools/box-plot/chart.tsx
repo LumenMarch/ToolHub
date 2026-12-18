@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
 import { BoxplotChart, ScatterChart } from 'echarts/charts';
 import {
@@ -11,6 +11,7 @@ import type { EChartsOption } from 'echarts';
 import { useTheme } from '@/context/ThemeContext';
 import { escapeHtml } from '@/lib/escape-html';
 import { cn } from '@/lib/utils';
+import { formatStationNumber } from '@/lib/station-number';
 
 echarts.use([
   BoxplotChart,
@@ -46,6 +47,8 @@ interface BoxPlotChartProps {
   whiskerMode: WhiskerMode;
   showFences?: boolean;
   showValues?: boolean;
+  /** 分组列是 Station ID 时，X 轴标签使用纯数字机台名（与测试时间分析一致）。 */
+  stationNumericLabels?: boolean;
   className?: string;
   height?: number;
 }
@@ -108,15 +111,48 @@ const axisLabels = (names: string[]): string[] => {
 };
 
 /** ECharts 对 oklch 支持差，读计算后的 rgb() 才能跟主题走。 */
-const cssColor = (variable: string): string => {
-  const probe = document.createElement('span');
-  probe.style.color = `var(${variable})`;
-  probe.style.position = 'absolute';
-  probe.style.visibility = 'hidden';
-  document.body.append(probe);
-  const value = getComputedStyle(probe).color;
-  probe.remove();
-  return value;
+const PALETTE_VARIABLES = {
+  foreground: '--foreground',
+  border: '--border',
+  muted: '--muted-foreground',
+  card: '--card',
+  background: '--background',
+  success: '--color-status-success-foreground',
+  danger: '--color-status-danger-foreground',
+} as const;
+
+type ChartPalette = Record<keyof typeof PALETTE_VARIABLES, string>;
+const paletteCache = new Map<string, ChartPalette>();
+
+/**
+ * 一次探针读取整张图所需的主题色，并按主题缓存。
+ * 之前每个图表每次重绘都逐个 append/getComputedStyle/remove 8 次，
+ * 多张分组图一起渲染时会触发几十次强制样式重算。
+ */
+const readChartPalette = (theme: string): ChartPalette => {
+  const cached = paletteCache.get(theme);
+  if (cached) return cached;
+  const host = document.createElement('span');
+  host.style.position = 'absolute';
+  host.style.visibility = 'hidden';
+  host.style.pointerEvents = 'none';
+  const probes: Array<[keyof typeof PALETTE_VARIABLES, HTMLSpanElement]> = [];
+  for (const [key, variable] of Object.entries(PALETTE_VARIABLES) as Array<
+    [keyof typeof PALETTE_VARIABLES, string]
+  >) {
+    const probe = document.createElement('span');
+    probe.style.color = `var(${variable})`;
+    host.append(probe);
+    probes.push([key, probe]);
+  }
+  document.body.append(host);
+  const palette = {} as ChartPalette;
+  for (const [key, probe] of probes) {
+    palette[key] = getComputedStyle(probe).color;
+  }
+  host.remove();
+  paletteCache.set(theme, palette);
+  return palette;
 };
 
 /** 按数据范围加 5% 边距后再取 1/2/5 步长，避免刻度把箱体压在中间。 */
@@ -140,7 +176,18 @@ const computeNiceRange = (min: number, max: number) => {
 };
 
 const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
-  ({ groups, whiskerMode, showFences = false, showValues = false, className, height = CHART_HEIGHT }, ref) => {
+  (
+    {
+      groups,
+      whiskerMode,
+      showFences = false,
+      showValues = false,
+      stationNumericLabels = false,
+      className,
+      height = CHART_HEIGHT,
+    },
+    ref,
+  ) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const chartRef = useRef<echarts.ECharts | null>(null);
     const { resolvedTheme } = useTheme();
@@ -211,7 +258,7 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
               reject(new Error('canvas context'));
               return;
             }
-            ctx.fillStyle = cssColor('--background');
+            ctx.fillStyle = readChartPalette(resolvedTheme).background;
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             canvas.toBlob(
@@ -256,15 +303,24 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
       // 使用 svg 渲染器以支持 SVG 导出，PNG 导出仍通过 getDataURL 转位图
       const chart = echarts.init(containerRef.current, undefined, { renderer: 'svg' });
       chartRef.current = chart;
-      const handleResize = () => chart.resize();
-      window.addEventListener('resize', handleResize);
-      // 父容器宽度变化（如侧栏折叠）不触发 window resize，需用 ResizeObserver 兜底
+      let resizeFrame = 0;
+      const scheduleResize = () => {
+        if (resizeFrame) return;
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = 0;
+          chart.resize();
+        });
+      };
+      window.addEventListener('resize', scheduleResize);
+      // 父容器宽度变化（如侧栏折叠）不触发 window resize，需用 ResizeObserver 兜底；
+      // 用 rAF 合并连续尺寸变化，避免多张图同时观察时反复同步 resize。
       const container = containerRef.current;
-      const observer = new ResizeObserver(handleResize);
+      const observer = new ResizeObserver(scheduleResize);
       observer.observe(container);
       return () => {
         observer.disconnect();
-        window.removeEventListener('resize', handleResize);
+        window.removeEventListener('resize', scheduleResize);
+        if (resizeFrame) cancelAnimationFrame(resizeFrame);
         chart.dispose();
         chartRef.current = null;
       };
@@ -275,7 +331,16 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
       if (!chart || groups.length === 0) return;
 
       const categories = groups.map((g) => g.name);
-      const labels = axisLabels(categories);
+      // Station ID 列沿用测试时间分析的纯数字标签；若数字冲突则退回默认截短标签
+      const numericLabels = stationNumericLabels
+        ? categories.map((name) => formatStationNumber(name))
+        : null;
+      const labels =
+        numericLabels &&
+        numericLabels.every(Boolean) &&
+        new Set(numericLabels).size === numericLabels.length
+          ? numericLabels
+          : axisLabels(categories);
       const rotateLabels = labels.some((label) => label.length > 8) || groups.length > 8;
       const manyGroups = groups.length > VISIBLE_GROUPS;
       const boxData = groups.map((g) => {
@@ -290,14 +355,15 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
         });
       }
 
-      const primary = cssColor('--foreground');
-      const border = cssColor('--border');
-      const foreground = cssColor('--foreground');
-      const muted = cssColor('--muted-foreground');
-      const card = cssColor('--card');
-      const background = cssColor('--background');
-      const success = cssColor('--color-status-success-foreground');
-      const danger = cssColor('--color-status-danger-foreground');
+      const palette = readChartPalette(resolvedTheme);
+      const primary = palette.foreground;
+      const border = palette.border;
+      const foreground = palette.foreground;
+      const muted = palette.muted;
+      const card = palette.card;
+      const background = palette.background;
+      const success = palette.success;
+      const danger = palette.danger;
 
       // 自适应 Y 刻度：按当前数据紧凑取整，避免默认 scale=false 把 0 带进来导致箱体被压扁
       let lo = Infinity;
@@ -639,9 +705,7 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
       };
 
       chart.setOption(option, { notMerge: true });
-
-      chart.resize();
-    }, [groups, whiskerMode, showFences, showValues, resolvedTheme]);
+    }, [groups, whiskerMode, showFences, showValues, stationNumericLabels, resolvedTheme]);
 
     // 高度可由父容器控制，这里固定为传入 height
     return (
@@ -658,4 +722,78 @@ const BoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
 );
 
 BoxPlotChart.displayName = 'BoxPlotChart';
-export default BoxPlotChart;
+
+/**
+ * 懒渲染包装器：图表进入视口附近后才初始化 ECharts。
+ * 全部显示且每组只有 1 个 Station 时可能有几十张图，一次性初始化几十个
+ * SVG 实例会让浏览器 CPU 长时间跑满；滚动到附近再挂载可把开销压到可视区域。
+ */
+export const LazyBoxPlotChart = forwardRef<BoxPlotChartHandle, BoxPlotChartProps>(
+  function LazyBoxPlotChart(props, ref) {
+    const holderRef = useRef<HTMLDivElement>(null);
+    const chartRef = useRef<BoxPlotChartHandle | null>(null);
+    const [visible, setVisible] = useState(false);
+
+    useEffect(() => {
+      if (visible) return;
+      const el = holderRef.current;
+      if (!el) return;
+      if (typeof IntersectionObserver === 'undefined') {
+        setVisible(true);
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setVisible(true);
+            observer.disconnect();
+          }
+        },
+        { rootMargin: '400px 0px' },
+      );
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [visible]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        exportSvg: (baseName: string) => {
+          if (!chartRef.current) {
+            setVisible(true);
+            return;
+          }
+          chartRef.current.exportSvg(baseName);
+        },
+        exportPng: async (baseName: string) => {
+          if (!chartRef.current) {
+            setVisible(true);
+            return;
+          }
+          await chartRef.current.exportPng(baseName);
+        },
+      }),
+      [],
+    );
+
+    return (
+      <div ref={holderRef}>
+        {visible ? (
+          <BoxPlotChart
+            ref={(handle) => {
+              chartRef.current = handle;
+            }}
+            {...props}
+          />
+        ) : (
+          <div
+            className="flex items-center justify-center rounded-md border border-dashed border-border text-xs text-muted-foreground"
+            style={{ height: props.height ?? CHART_HEIGHT }}
+          >
+            滚动到此处加载图表
+          </div>
+        )}
+      </div>
+    );
+  },
+);
