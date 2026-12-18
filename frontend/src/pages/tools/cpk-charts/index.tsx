@@ -33,6 +33,8 @@ const CpkChartsTool: React.FC = () => {
   const datasetA = useOppStore((s) => s.datasetA);
   const excludeFail = useOppStore((s) => s.excludeFail);
   const setExcludeFail = useOppStore((s) => s.setExcludeFail);
+  const excludeNoLimits = useOppStore((s) => s.excludeNoLimits);
+  const setExcludeNoLimits = useOppStore((s) => s.setExcludeNoLimits);
   const fileA = useOppStore((s) => s.fileA);
   const fileB = useOppStore((s) => s.fileB);
   const loadFileA = useOppStore((s) => s.loadFileA);
@@ -146,18 +148,35 @@ const CpkChartsTool: React.FC = () => {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 px-1">
-            <Checkbox
-              id="cpk-exclude-fail"
-              checked={excludeFail}
-              onCheckedChange={(checked) => setExcludeFail(Boolean(checked))}
-            />
-            <label
-              htmlFor="cpk-exclude-fail"
-              className="cursor-pointer text-xs font-medium leading-none select-none text-muted-foreground transition-colors hover:text-foreground"
-            >
-              去除不良 (Test Pass/Fail Status != PASS)
-            </label>
+          <div className="flex flex-wrap items-center gap-3 px-1">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="cpk-exclude-fail"
+                checked={excludeFail}
+                onCheckedChange={(checked) => setExcludeFail(Boolean(checked))}
+              />
+              <label
+                htmlFor="cpk-exclude-fail"
+                className="cursor-pointer text-xs font-medium leading-none select-none text-muted-foreground transition-colors hover:text-foreground"
+                title="去除 Test Pass/Fail Status != PASS 的行，并隐藏表头带 ERROR 的项目"
+              >
+                去除原数据不良
+              </label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="cpk-exclude-no-limits"
+                checked={excludeNoLimits}
+                onCheckedChange={(checked) => setExcludeNoLimits(Boolean(checked))}
+              />
+              <label
+                htmlFor="cpk-exclude-no-limits"
+                className="cursor-pointer text-xs font-medium leading-none select-none text-muted-foreground transition-colors hover:text-foreground"
+                title="隐藏上下规格限都未定义的测试项"
+              >
+                去除无Limits项目
+              </label>
+            </div>
           </div>
           {hasB ? (
             <div className="flex items-center gap-1 rounded-lg border p-1">

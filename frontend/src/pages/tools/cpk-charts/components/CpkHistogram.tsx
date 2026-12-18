@@ -5,10 +5,9 @@ import {
   type ChartSettings,
   type ColumnAnalysis,
   formatHistogramTopLabel,
-  formatIndex,
   formatTick,
-  formatValue,
 } from '../lib/stats';
+import StatsLabels from './StatsLabels';
 import {
   H,
   PLOT_BOTTOM,
@@ -34,7 +33,9 @@ interface CpkHistogramProps {
   extraStats?: Array<{ label: string; value: string }>;
 }
 
-const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraStats = [] }) => {
+const EMPTY_EXTRA_STATS: Array<{ label: string; value: string }> = [];
+
+const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraStats = EMPTY_EXTRA_STATS }) => {
   const { column, stat, bins, domain, hasLimits } = analysis;
   const s = settings;
   const [dlo, dhi] = domain;
@@ -80,23 +81,13 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
   if (!(yStep > 0)) yStep = 1;
   if (!(yMax > 0)) yMax = 1;
   const yTicks = yTicksFor(yMax, yStep);
+  // 最高刻度可能略高于 yMax（例如 yMax=130549、步长=50000 → 150000）；
+  // 若直接按旧 yMax 缩放，最高刻度/网格线会画到绘图区上方。把 yMax 对齐到最高刻度。
+  const topTick = yTicks[yTicks.length - 1];
+  if (topTick !== undefined && topTick > yMax) yMax = topTick;
   // 对齐 OPP：Count 模式 minorTicksPerInterval=4，Percent=3
   const yMinorFracs = s.showPercentage ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.8];
   const barY = (val: number): number => PLOT_BOTTOM - (val / yMax) * PLOT_H;
-
-  const stats: Array<{ label: string; value: string }> = [
-    { label: 'Data Count', value: String(stat.count) },
-    { label: 'NA Count', value: String(stat.naCount) },
-    { label: 'Failure Count', value: `${stat.failureCount} (${stat.failureRate.toFixed(2)}%)` },
-    { label: 'Max', value: formatValue(stat.max) },
-    { label: 'Min', value: formatValue(stat.min) },
-    { label: 'Mean', value: formatValue(stat.mean) },
-    { label: 'Std. Dev.', value: formatValue(stat.stdDev) },
-    { label: 'Cpu', value: formatIndex(stat.cpu) },
-    { label: 'Cpl', value: formatIndex(stat.cpl) },
-    { label: 'Cpk', value: formatIndex(stat.cpk) },
-    ...extraStats,
-  ];
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="font-sans text-foreground" role="img" aria-label={`${column.name} CPK 直方图`} preserveAspectRatio="xMidYMid meet">
@@ -108,27 +99,19 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
       </defs>
 
       {s.showTitle && (
-        <text x={W / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill="currentColor">
+        <text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={20} textAnchor="middle" fontSize={14} fontWeight={700} fill="currentColor">
           {column.name}{unitSuffix}
         </text>
       )}
 
-      {s.showStats && stats.map((item, i) => {
-        const y = 29 + i * 20;
-        const isFailure = item.label === 'Failure Count' && stat.failureCount > 0;
-        return (
-          <text key={item.label} x={14} y={y} fontSize={10} fill={isFailure ? SPEC_COLOR : 'currentColor'} fontWeight={item.label === 'Cpk' ? 700 : 500} className="tabular-nums">
-            {item.label}: {item.value}
-          </text>
-        );
-      })}
+      {s.showStats && <StatsLabels stat={stat} extraStats={extraStats} />}
 
       {/* Y 轴标签：紧贴 Y 轴刻度左侧，垂直旋转，Percentage / Count */}
       <text
         x={PLOT_LEFT - 32}
         y={PLOT_TOP + PLOT_H / 2}
         textAnchor="middle"
-        fontSize={8}
+        fontSize={10}
         fontWeight={600}
         fill="currentColor"
         transform={`rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})`}
@@ -142,7 +125,7 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
         return (
           <g key={t}>
             <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={t === 0 ? 0.9 : 0.85} strokeWidth={1} />
-            <text x={PLOT_LEFT - 12} y={y + 3.5} textAnchor="end" fontSize={9} fontWeight={500} fill="currentColor">{t}</text>
+            <text x={PLOT_LEFT - 12} y={y + 4} textAnchor="end" fontSize={11} fontWeight={500} fill="currentColor">{t}</text>
           </g>
         );
       })}
@@ -201,7 +184,7 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
         <line x1={mapX(plo, phi, column.lower)} x2={mapX(plo, phi, column.lower)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={3} />
       )}
       {s.showLimits && !hasLimits && (
-        <text x={PLOT_RIGHT - 6} y={PLOT_TOP + 13} textAnchor="end" fontSize={9} fontWeight={500} fill="currentColor">[ NO SPEC LIMITS ]</text>
+        <text x={PLOT_RIGHT - 6} y={PLOT_TOP + 15} textAnchor="end" fontSize={11} fontWeight={500} fill="currentColor">[ NO SPEC LIMITS ]</text>
       )}
 
       {/* X 轴主线 */}
@@ -214,11 +197,11 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
       {xTicks.map((t) => (
         <g key={t}>
           <line x1={mapX(plo, phi, t)} x2={mapX(plo, phi, t)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} />
-          <text x={mapX(plo, phi, t)} y={PLOT_BOTTOM + 16} textAnchor="middle" fontSize={9} fontWeight={500} fill="currentColor">{formatTick(t)}</text>
+          <text x={mapX(plo, phi, t)} y={PLOT_BOTTOM + 18} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{formatTick(t)}</text>
         </g>
       ))}
       {column.unit && (
-        <text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 32} textAnchor="middle" fontSize={9.5} fontWeight={500} fill="currentColor">{column.unit}</text>
+        <text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 36} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{column.unit}</text>
       )}
     </svg>
   );

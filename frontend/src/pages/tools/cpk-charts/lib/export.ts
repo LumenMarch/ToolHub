@@ -20,14 +20,15 @@ import {
 } from './layout';
 import {
   analyzeColumn,
+  buildStatRows,
+  filterValuesByLimits,
   analyzeColumnPair,
+  limitStatRows,
+  mergeLimitsIntoDomain,
   computeCdf,
   DEFAULT_CHART_SETTINGS,
   formatHistogramTopLabel,
-  formatIndex,
-  formatSpecLimit,
   formatTick,
-  formatValue,
   correlationPoints,
   pearsonCorrelation,
   type ChartSettings,
@@ -36,7 +37,7 @@ import {
   type CorrelationPair,
   type TestColumn,
 } from './stats';
-import { loadColumn, type ParsedDataset } from './dataset';
+import { loadAccumulatedAnalyses, loadColumn, type ParsedDataset } from './dataset';
 import { pow10Interval } from './layout';
 
 const TEXT_COLOR = '#000000';
@@ -59,31 +60,12 @@ function renderStatsBlock(
 ): string[] {
   if (!showStats) return [];
   const { column, stat } = analysis;
-  const rows: Array<{ label: string; value: string }> = [
-    { label: 'Data Count', value: String(stat.count) },
-    { label: 'NA Count', value: String(stat.naCount) },
-    { label: 'Failure Count', value: `${stat.failureCount} (${stat.failureRate.toFixed(2)}%)` },
-    { label: 'Max', value: formatValue(stat.max) },
-    { label: 'Min', value: formatValue(stat.min) },
-    { label: 'Mean', value: formatValue(stat.mean) },
-    { label: 'Std. Dev.', value: formatValue(stat.stdDev) },
-    { label: 'Cpu', value: formatIndex(stat.cpu) },
-    { label: 'Cpl', value: formatIndex(stat.cpl) },
-    { label: 'Cpk', value: formatIndex(stat.cpk) },
-    ...(column.upper === null && column.lower === null
-      ? []
-      : [
-          { label: 'Upper', value: formatSpecLimit(column.upper) },
-          { label: 'Lower', value: formatSpecLimit(column.lower) },
-        ]),
-    ...extraStats,
-  ];
+  const rows = buildStatRows(stat, [...limitStatRows(column), ...extraStats]);
   return rows.map((item, i) => {
-    const y = 29 + i * 20;
-    const w = item.label === 'Cpk' ? 700 : 500;
-    const isFailure = item.label === 'Failure Count' && stat.failureCount > 0;
-    const fill = isFailure ? SPEC_COLOR : TEXT_COLOR;
-    return `<text x="14" y="${y}" font-size="10" font-weight="${w}" fill="${fill}">${escapeXml(item.label)}: ${escapeXml(item.value)}</text>`;
+    const y = 40 + i * 25;
+    const w = item.emphasize ? 700 : 500;
+    const fill = item.failure ? SPEC_COLOR : TEXT_COLOR;
+    return `<text x="14" y="${y}" font-size="13" font-weight="${w}" fill="${fill}">${escapeXml(item.label)}: ${escapeXml(item.value)}</text>`;
   });
 }
 
@@ -128,6 +110,9 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
   if (!(yStep > 0)) yStep = 1;
   if (!(yMax > 0)) yMax = 1;
   const yTicks = yTicksFor(yMax, yStep);
+  // 与页面图表一致：yMax 对齐最高刻度，避免最上刻度/网格线绘制到绘图区外
+  const topTick = yTicks[yTicks.length - 1];
+  if (topTick !== undefined && topTick > yMax) yMax = topTick;
   const yMinorFracs = s.showPercentage ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.8];
   const barY = (val: number): number => PLOT_BOTTOM - (val / yMax) * PLOT_H;
 
@@ -136,16 +121,16 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
   parts.push(`<rect width="${W}" height="${H}" fill="#ffffff" />`);
   parts.push(`<defs><clipPath id="cpk-plot-clip"><rect x="${PLOT_LEFT}" y="${PLOT_TOP}" width="${PLOT_W}" height="${PLOT_H}" /></clipPath></defs>`);
   if (s.showTitle) {
-    parts.push(`<text x="${W / 2}" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="${TEXT_COLOR}">${escapeXml(column.name + unitSuffix)}</text>`);
+    parts.push(`<text x="${(PLOT_LEFT + PLOT_RIGHT) / 2}" y="20" text-anchor="middle" font-size="14" font-weight="700" fill="${TEXT_COLOR}">${escapeXml(column.name + unitSuffix)}</text>`);
   }
   parts.push(...renderStatsBlock(analysis, s.showStats));
   // Y 轴标签：垂直旋转，Percentage / Count
-  parts.push(`<text x="${PLOT_LEFT - 32}" y="${PLOT_TOP + PLOT_H / 2}" text-anchor="middle" font-size="8" font-weight="600" fill="${TEXT_COLOR}" transform="rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})">${s.showPercentage ? 'Percentage' : 'Count'}</text>`);
+  parts.push(`<text x="${PLOT_LEFT - 32}" y="${PLOT_TOP + PLOT_H / 2}" text-anchor="middle" font-size="10" font-weight="600" fill="${TEXT_COLOR}" transform="rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})">${s.showPercentage ? 'Percentage' : 'Count'}</text>`);
   // Y 网格 + 刻度：实线在刻度处，虚线在每两刻度间均匀加3条浅灰虚线
   yTicks.forEach((t) => {
     const y = barY(t);
     parts.push(`<line x1="${PLOT_LEFT}" x2="${PLOT_RIGHT}" y1="${y}" y2="${y}" stroke="${TEXT_COLOR}" stroke-opacity="${t === 0 ? 0.9 : 0.85}" stroke-width="1" />`);
-    parts.push(`<text x="${PLOT_LEFT - 12}" y="${y + 3.5}" text-anchor="end" font-size="9" font-weight="500" fill="${TEXT_COLOR}">${t}</text>`);
+    parts.push(`<text x="${PLOT_LEFT - 12}" y="${y + 4}" text-anchor="end" font-size="11" font-weight="500" fill="${TEXT_COLOR}">${t}</text>`);
   });
   yTicks.slice(0, -1).forEach((t) => {
     yMinorFracs.forEach((frac) => {
@@ -170,7 +155,7 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
       // Percentage 模式柱顶显示占比百分数（整数，0 不显示），Count 模式显示样本数
       const topLabel = formatHistogramTopLabel(b.count, b.percent, s.showPercentage);
       if (topLabel !== '') {
-        parts.push(`<text x="${x + binW / 2}" y="${y - 3}" text-anchor="middle" font-size="8" font-weight="600" fill="${TEXT_COLOR}">${topLabel}</text>`);
+        parts.push(`<text x="${x + binW / 2}" y="${y - 3}" text-anchor="middle" font-size="10" font-weight="600" fill="${TEXT_COLOR}">${topLabel}</text>`);
       }
     }
   });
@@ -196,10 +181,10 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
   xTicks.forEach((t) => {
     const x = mapX(plo, phi, t);
     parts.push(`<line x1="${x}" x2="${x}" y1="${PLOT_BOTTOM}" y2="${PLOT_BOTTOM + 5}" stroke="${TEXT_COLOR}" stroke-width="1" />`);
-    parts.push(`<text x="${x}" y="${PLOT_BOTTOM + 16}" text-anchor="middle" font-size="9" font-weight="500" fill="${TEXT_COLOR}">${escapeXml(formatTick(t))}</text>`);
+    parts.push(`<text x="${x}" y="${PLOT_BOTTOM + 18}" text-anchor="middle" font-size="11" font-weight="500" fill="${TEXT_COLOR}">${escapeXml(formatTick(t))}</text>`);
   });
   if (column.unit) {
-    parts.push(`<text x="${(PLOT_LEFT + PLOT_RIGHT) / 2}" y="${PLOT_BOTTOM + 32}" text-anchor="middle" font-size="9.5" font-weight="500" fill="${TEXT_COLOR}">${escapeXml(column.unit)}</text>`);
+    parts.push(`<text x="${(PLOT_LEFT + PLOT_RIGHT) / 2}" y="${PLOT_BOTTOM + 36}" text-anchor="middle" font-size="11" font-weight="500" fill="${TEXT_COLOR}">${escapeXml(column.unit)}</text>`);
   }
   parts.push('</svg>');
   return parts.join('');
@@ -222,12 +207,12 @@ export function renderCdfSvg(analysis: ColumnAnalysis, settings: ChartSettings =
   const parts: string[] = [];
   parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" font-family="' + FONT_FAMILY + '">');
   parts.push('<rect width="' + W + '" height="' + H + '" fill="#ffffff" />');
-  if (s.showTitle) parts.push('<text x="' + (W / 2) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.name + unitSuffix) + '</text>');
+  if (s.showTitle) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="20" text-anchor="middle" font-size="14" font-weight="700" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.name + unitSuffix) + '</text>');
   parts.push(...renderStatsBlock(analysis, s.showStats));
   yTicks.forEach((t) => {
     const y = yPx(t);
     parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + y + '" y2="' + y + '" stroke="' + TEXT_COLOR + '" stroke-opacity="' + (t === 0 ? 0.9 : 0.45) + '" stroke-width="1" />');
-    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + Math.round(t * 100) + '%</text>');
+    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + Math.round(t * 100) + '%</text>');
   });
   yMinor.forEach((v) => {
     const y = yPx(v);
@@ -253,10 +238,10 @@ export function renderCdfSvg(analysis: ColumnAnalysis, settings: ChartSettings =
   xTicks.forEach((t) => {
     const x = xp(t);
     parts.push('<line x1="' + x + '" x2="' + x + '" y1="' + PLOT_BOTTOM + '" y2="' + (PLOT_BOTTOM + 5) + '" stroke="' + TEXT_COLOR + '" stroke-width="1" />');
-    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 16) + '" text-anchor="middle" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
+    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 18) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
   });
-  if (analysis.column.unit) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 32) + '" text-anchor="middle" font-size="9.5" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.unit) + '</text>');
-  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="8" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">Probability</text>');
+  if (analysis.column.unit) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 36) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.unit) + '</text>');
+  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="10" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">Probability</text>');
   parts.push('</svg>');
   return parts.join('');
 }
@@ -299,12 +284,12 @@ export function renderTimeSeriesSvg(analysis: ColumnAnalysis, settings: ChartSet
   parts.push('<rect width="' + W + '" height="' + H + '" fill="#ffffff" />');
   // 填充多边形裁剪到绘图区（与组件一致，避免手动 Range 时填充覆盖统计区）
   parts.push('<defs><clipPath id="ts-plot-clip"><rect x="' + PLOT_LEFT + '" y="' + PLOT_TOP + '" width="' + PLOT_W + '" height="' + PLOT_H + '" /></clipPath></defs>');
-  if (s.showTitle) parts.push('<text x="' + (W / 2) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.name + unitSuffix) + '</text>');
+  if (s.showTitle) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="20" text-anchor="middle" font-size="14" font-weight="700" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.name + unitSuffix) + '</text>');
   parts.push(...renderStatsBlock(analysis, s.showStats));
   yTicks.forEach((t) => {
     const y = mrange(t, yLo, yHi, PLOT_BOTTOM, PLOT_TOP);
     parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + y + '" y2="' + y + '" stroke="' + TEXT_COLOR + '" stroke-opacity="0.45" stroke-width="1" />');
-    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
+    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
   });
   yMinor.forEach((v) => {
     const y = mrange(v, yLo, yHi, PLOT_BOTTOM, PLOT_TOP);
@@ -338,10 +323,10 @@ export function renderTimeSeriesSvg(analysis: ColumnAnalysis, settings: ChartSet
   xTicks.forEach((t) => {
     const x = mrange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT);
     parts.push('<line x1="' + x + '" x2="' + x + '" y1="' + PLOT_BOTTOM + '" y2="' + (PLOT_BOTTOM + 5) + '" stroke="' + TEXT_COLOR + '" stroke-width="1" />');
-    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 16) + '" text-anchor="middle" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + Math.round(t) + '</text>');
+    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 18) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + Math.round(t) + '</text>');
   });
-  if (analysis.column.unit) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 32) + '" text-anchor="middle" font-size="9.5" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.unit) + '</text>');
-  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="8" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">Value</text>');
+  if (analysis.column.unit) parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 36) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(analysis.column.unit) + '</text>');
+  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="10" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">Value</text>');
   parts.push('</svg>');
   return parts.join('');
 }
@@ -375,12 +360,12 @@ export function renderCorrelationSvg(pair: CorrelationPair, settings: ChartSetti
   parts.push('<rect width="' + W + '" height="' + H + '" fill="#ffffff" />');
   if (s.showTitle) {
     const title = escapeXml(pair.xName + ' vs ' + pair.yName) + (corr.r !== null ? '  (r=' + corr.r.toFixed(4) + ')' : '');
-    parts.push('<text x="' + (W / 2) + '" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="' + TEXT_COLOR + '">' + title + '</text>');
+    parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="20" text-anchor="middle" font-size="14" font-weight="700" fill="' + TEXT_COLOR + '">' + title + '</text>');
   }
   yTicks.forEach((t) => {
     const y = yp(t);
     parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + y + '" y2="' + y + '" stroke="' + TEXT_COLOR + '" stroke-opacity="0.4" stroke-width="1" />');
-    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
+    parts.push('<text x="' + (PLOT_LEFT - 12) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
   });
   parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + PLOT_TOP + '" y2="' + PLOT_TOP + '" stroke="' + TEXT_COLOR + '" stroke-opacity="0.6" stroke-width="1" />');
   if (s.showLimits && pair.xLower !== null) { const px = xp(pair.xLower); if (px >= PLOT_LEFT && px <= PLOT_RIGHT) parts.push('<line x1="' + px + '" x2="' + px + '" y1="' + PLOT_TOP + '" y2="' + PLOT_BOTTOM + '" stroke="' + SPEC_COLOR + '" stroke-width="2" />'); }
@@ -417,10 +402,10 @@ export function renderCorrelationSvg(pair: CorrelationPair, settings: ChartSetti
   xTicks.forEach((t) => {
     const x = xp(t);
     parts.push('<line x1="' + x + '" x2="' + x + '" y1="' + PLOT_BOTTOM + '" y2="' + (PLOT_BOTTOM + 5) + '" stroke="' + TEXT_COLOR + '" stroke-width="1" />');
-    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 16) + '" text-anchor="middle" font-size="9" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
+    parts.push('<text x="' + x + '" y="' + (PLOT_BOTTOM + 18) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(formatTick(t)) + '</text>');
   });
-  parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 32) + '" text-anchor="middle" font-size="9.5" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(pair.xName) + '</text>');
-  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="8" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">' + escapeXml(pair.yName) + '</text>');
+  parts.push('<text x="' + ((PLOT_LEFT + PLOT_RIGHT) / 2) + '" y="' + (PLOT_BOTTOM + 36) + '" text-anchor="middle" font-size="11" font-weight="500" fill="' + TEXT_COLOR + '">' + escapeXml(pair.xName) + '</text>');
+  parts.push('<text x="' + (PLOT_LEFT - 32) + '" y="' + (PLOT_TOP + PLOT_H / 2) + '" text-anchor="middle" font-size="10" font-weight="600" fill="' + TEXT_COLOR + '" transform="rotate(-90 ' + (PLOT_LEFT - 32) + ' ' + (PLOT_TOP + PLOT_H / 2) + ')">' + escapeXml(pair.yName) + '</text>');
   parts.push('</svg>');
   return parts.join('');
 }
@@ -497,6 +482,42 @@ export async function exportChartPng(analysis: ColumnAnalysis, settings: ChartSe
   downloadBlob(png, `${prefix}${prefix ? '_' : ''}${sanitizeFilename(analysis.column.name)}.png`);
 }
 
+export type ExportChartView = 'histogram' | 'cdf' | 'timeseries';
+
+export function renderChartSvgForView(
+  analysis: ColumnAnalysis,
+  settings: ChartSettings,
+  view: ExportChartView,
+): string {
+  if (view === 'cdf') return renderCdfSvg(analysis, settings);
+  if (view === 'timeseries') return renderTimeSeriesSvg(analysis, settings);
+  return renderHistogramSvg(analysis, settings);
+}
+
+/** 导出当前测试项的累加 limits 图（文件名与图标题均为 测试项_(lower-xxx_upper-xxx)）。 */
+export async function exportAccumulatedCharts(
+  dataset: ParsedDataset,
+  name: string,
+  entries: Array<{ upper: number | null; lower: number | null }>,
+  settings: ChartSettings,
+  excludeFail: boolean,
+  view: ExportChartView,
+  prefix = '',
+): Promise<number> {
+  const analyses = await loadAccumulatedAnalyses(dataset, name, entries, settings, excludeFail);
+  if (analyses.length === 0) return 0;
+  await Promise.all(
+    analyses.map(async ({ analysis }) => {
+      const png = await svgToPng(renderChartSvgForView(analysis, settings, view));
+      downloadBlob(
+        png,
+        `${prefix}${prefix ? '_' : ''}${sanitizeFilename(analysis.column.name)}.png`,
+      );
+    }),
+  );
+  return analyses.length;
+}
+
 
 /**
  * 按测试项名称批量导出（支持单份或 A/B 双数据集对比）。
@@ -534,7 +555,7 @@ async function renderNameEntry(
       settings.binCount,
       settings.lowerRange,
       settings.upperRange,
-      settings.showLimits,
+      mergeLimitsIntoDomain(settings),
     );
     const make = async (analysis: ColumnAnalysis, pre: string, idx: number) => {
       const svg = renderHistogramSvg(analysis, settings);
@@ -553,7 +574,7 @@ async function renderNameEntry(
       settings.binCount,
       settings.lowerRange,
       settings.upperRange,
-      settings.showLimits,
+      mergeLimitsIntoDomain(settings),
     );
     const svg = renderHistogramSvg(analysis, settings);
     const png = await svgToPng(svg);
@@ -576,16 +597,21 @@ async function buildNameEntrySrc(
   if (idx < 0) return null;
   const col = src.dataset.columns[idx];
   const data = await loadColumn(src.dataset, idx);
+  const columnEff = {
+    ...col,
+    upper: settings.upperLimit !== null ? settings.upperLimit : col.upper,
+    lower: settings.lowerLimit !== null ? settings.lowerLimit : col.lower,
+  };
+  const baseMask = excludeFail ? src.dataset.statusPass : null;
+  const mask = settings.excludeLimitFail
+    ? filterValuesByLimits(data.values, baseMask, columnEff.upper, columnEff.lower)
+    : baseMask;
   return {
     src,
     idx,
-    columnEff: {
-      ...col,
-      upper: settings.upperLimit !== null ? settings.upperLimit : col.upper,
-      lower: settings.lowerLimit !== null ? settings.lowerLimit : col.lower,
-    },
+    columnEff,
     data,
-    mask: excludeFail ? src.dataset.statusPass : null,
+    mask,
   };
 }
 
@@ -595,6 +621,7 @@ export async function exportComparedByName(
   settings: ChartSettings,
   onProgress: (done: number, total: number) => void,
   excludeFail?: boolean,
+  accumulatedLimits?: Record<string, Array<{ upper: number | null; lower: number | null }>>,
 ): Promise<string> {
   // 当双源且同名 Item 同时存在时，使用共享 X 轴域，保证两图刻度完全一致
   const canShare = sources.length === 2;
@@ -608,8 +635,25 @@ export async function exportComparedByName(
     if (entries.length > 0) nameEntries.push({ name, entries });
   }
 
+  // 累加模式附加图：每个数据源 / 测试项分别按 limits 组合追加导出
+  const extraGroups: Array<{
+    name: string;
+    src: { prefix: string; dataset: ParsedDataset };
+    entries: Array<{ upper: number | null; lower: number | null }>;
+  }> = [];
+  if (accumulatedLimits) {
+    for (const src of sources) {
+      for (const name of names) {
+        const entries = accumulatedLimits[`${src.dataset.uploadId}:${name}`];
+        if (entries && entries.length > 0) extraGroups.push({ name, src, entries });
+      }
+    }
+  }
+
   // 展开为扁平任务数，用于进度
-  const totalFiles = nameEntries.reduce((s, e) => s + e.entries.length, 0);
+  const primaryTotal = nameEntries.reduce((s, e) => s + e.entries.length, 0);
+  const extraTotal = extraGroups.reduce((s, g) => s + g.entries.length, 0);
+  const totalFiles = primaryTotal + extraTotal;
   const files: Record<string, Uint8Array> = {};
   // 按 name 批次处理（递归分批，同名 pair 同批共享域；避免循环内 await）
   const runBatches = async (start: number, acc: Record<string, Uint8Array>, dn: number): Promise<void> => {
@@ -622,6 +666,32 @@ export async function exportComparedByName(
     await runBatches(start + CONCURRENCY, acc, dn);
   };
   await runBatches(0, files, 0);
+
+  let extraDone = primaryTotal;
+  for (const group of extraGroups) {
+    const analyses = await loadAccumulatedAnalyses(
+      group.src.dataset,
+      group.name,
+      group.entries,
+      settings,
+      Boolean(excludeFail),
+    );
+    const results = await Promise.all(
+      analyses.map(async ({ analysis }) => {
+        const png = await svgToPng(renderHistogramSvg(analysis, settings));
+        const bytes = new Uint8Array(await png.arrayBuffer());
+        const pre = group.src.prefix ? `${group.src.prefix}_` : '';
+        return {
+          fname: `${pre}${sanitizeFilename(analysis.column.name)}.png`,
+          bytes,
+        };
+      }),
+    );
+    for (const item of results) files[item.fname] = item.bytes;
+    extraDone += analyses.length;
+    onProgress(extraDone, totalFiles);
+  }
+
   const zipped = zipSync(files, { level: 5 });
   const base = sanitizeFilename(sources[0]?.dataset.title || 'cpk-charts');
   const zipName = `${base}_cpk_charts.zip`;

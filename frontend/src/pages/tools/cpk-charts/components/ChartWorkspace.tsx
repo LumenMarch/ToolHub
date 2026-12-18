@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import useOppStore from '../store/useOppStore';
+import useOppStore, { accumulatedKey } from '../store/useOppStore';
 import CpkHistogram from './CpkHistogram';
 import CdfChart from './CdfChart';
 import TimeSeriesChart from './TimeSeriesChart';
@@ -23,7 +23,7 @@ import WorkspaceStats from './WorkspaceStats';
 import ItemSettingsPanel from '../pages/ItemSettingsPanel';
 import {
   correlationPoints,
-  formatSpecLimit,
+  limitStatRows,
   pearsonCorrelation,
   shortName,
   type ColumnAnalysis,
@@ -38,6 +38,7 @@ import {
 } from '../lib/dataset';
 import {
   downloadBlob,
+  exportAccumulatedCharts,
   renderCdfSvg,
   renderCorrelationSvg,
   renderHistogramSvg,
@@ -69,15 +70,6 @@ function singleStatsCards(st: NonNullable<ReturnType<typeof corrStatsOf>>): Arra
   ];
 }
 
-/** 原始图左侧统计块追加的规格限行；两侧都没有限时返回空数组，不占位。 */
-function limitStatsOf(column: ColumnAnalysis['column'] | null | undefined): Array<{ label: string; value: string }> {
-  if (!column || (column.upper === null && column.lower === null)) return [];
-  return [
-    { label: 'Upper', value: formatSpecLimit(column.upper) },
-    { label: 'Lower', value: formatSpecLimit(column.lower) },
-  ];
-}
-
 interface LoadedAnalyses {
   shared: SharedPairAnalysis | null;
   activeA: ActiveAnalysis | null;
@@ -101,6 +93,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
   const compareMode = useOppStore((s) => s.compareMode);
   const excludeFail = useOppStore((s) => s.excludeFail);
   const settings = useOppStore((s) => s.settings);
+  const accumulatedLimits = useOppStore((s) => s.accumulatedLimits);
   const updateSetting = useOppStore((s) => s.updateSetting);
   const setError = useOppStore((s) => s.setError);
   const [zoom, setZoom] = useState<'A' | 'B' | null>(null);
@@ -187,6 +180,26 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
         ]);
       } else {
         await renderOne(activeCol);
+      }
+      // 累加模式下追加的 limits 图也一并导出（文件名为 测试项_(lower-xxx_upper-xxx).png）
+      if (!compareMode && selectedName) {
+        const dataset = datasetA ?? datasetB;
+        if (dataset) {
+          const entries = accumulatedLimits[accumulatedKey(dataset.uploadId, selectedName)] ?? [];
+          if (entries.length > 0) {
+            const prefix = hasBothDatasets ? (dataset === datasetB ? 'B_' : 'A_') : '';
+            const exportView = view === 'cdf' ? 'cdf' : view === 'timeseries' ? 'timeseries' : 'histogram';
+            await exportAccumulatedCharts(
+              dataset,
+              selectedName,
+              entries,
+              settings,
+              excludeFail,
+              exportView,
+              prefix,
+            );
+          }
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : '当前图表导出失败');
@@ -283,7 +296,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
           <div className="relative">
             <span className="absolute -top-2.5 left-3 z-10 rounded-md border border-primary/40 bg-background px-2 py-0.5 text-[0.625rem] font-medium text-primary">数据 A</span>
             <div className="relative rounded-xl border bg-card p-2 sm:p-3">
-              {renderChart(activeA?.analysis ?? null, limitStatsOf(activeA?.analysis.column))}
+              {renderChart(activeA?.analysis ?? null, limitStatRows(activeA?.analysis.column))}
               {activeA ? (
                 <Button type="button" variant="outline" size="xs" onClick={() => setZoom('A')} className="absolute top-2 right-2">
                   <Maximize2 data-icon="inline-start" />放大
@@ -294,7 +307,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
           <div className="relative">
             <span className="absolute -top-2.5 left-3 z-10 rounded-md border border-status-warning-foreground/40 bg-background px-2 py-0.5 text-[0.625rem] font-medium text-status-warning-foreground">数据 B</span>
             <div className="relative rounded-xl border bg-card p-2 sm:p-3">
-              {renderChart(activeB?.analysis ?? null, limitStatsOf(activeB?.analysis.column))}
+              {renderChart(activeB?.analysis ?? null, limitStatRows(activeB?.analysis.column))}
               {activeB ? (
                 <Button type="button" variant="outline" size="xs" onClick={() => setZoom('B')} className="absolute top-2 right-2">
                   <Maximize2 data-icon="inline-start" />放大
@@ -304,7 +317,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border bg-card p-2 sm:p-3">{renderChart(activeCol, limitStatsOf(activeCol?.column))}</div>
+        <div className="rounded-xl border bg-card p-2 sm:p-3">{renderChart(activeCol, limitStatRows(activeCol?.column))}</div>
       )}
 
       {/* 累加模式：同一测试项在不同规格限下的 CPK 对比（仅单数据集、非相关视图） */}
@@ -336,9 +349,9 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({ view }) => {
           </DialogHeader>
           <DialogBody>
             {zoom === 'A' && activeA
-              ? renderChart(activeA.analysis, limitStatsOf(activeA.analysis.column))
+              ? renderChart(activeA.analysis, limitStatRows(activeA.analysis.column))
               : zoom === 'B' && activeB
-                ? renderChart(activeB.analysis, limitStatsOf(activeB.analysis.column))
+                ? renderChart(activeB.analysis, limitStatRows(activeB.analysis.column))
                 : null}
           </DialogBody>
         </DialogContent>

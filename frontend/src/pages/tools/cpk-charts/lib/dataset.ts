@@ -8,8 +8,11 @@ import * as tus from 'tus-js-client';
 import api from '@/api/axios';
 import {
   analyzeColumn,
+  analyzeAccumulatedLimit,
   analyzeColumnPair,
+  filterValuesByLimits,
   makeColumn,
+  mergeLimitsIntoDomain,
   shortName,
   type ChartSettings,
   type ColumnAnalysis,
@@ -186,16 +189,21 @@ export async function loadActive(
   const index = dataset.columns.findIndex((c) => c.name === name);
   if (index < 0) return null;
   const data = await loadColumn(dataset, index);
+  const column = effectiveColumn(dataset.columns[index], settings);
+  const baseMask = excludeFail ? dataset.statusPass : null;
+  const mask = settings.excludeLimitFail
+    ? filterValuesByLimits(data.values, baseMask, column.upper, column.lower)
+    : baseMask;
   return {
     index,
     analysis: analyzeColumn(
-      effectiveColumn(dataset.columns[index], settings),
+      column,
       data,
-      excludeFail ? dataset.statusPass : null,
+      mask,
       settings.binCount,
       settings.lowerRange,
       settings.upperRange,
-      settings.showLimits,
+      mergeLimitsIntoDomain(settings),
     ),
   };
 }
@@ -221,17 +229,27 @@ export async function loadSharedPair(
     loadColumn(datasetA, indexA),
     loadColumn(datasetB, indexB),
   ]);
+  const columnA = effectiveColumn(datasetA.columns[indexA], settings);
+  const columnB = effectiveColumn(datasetB.columns[indexB], settings);
+  const baseMaskA = excludeFail ? datasetA.statusPass : null;
+  const baseMaskB = excludeFail ? datasetB.statusPass : null;
+  const maskA = settings.excludeLimitFail
+    ? filterValuesByLimits(dataA.values, baseMaskA, columnA.upper, columnA.lower)
+    : baseMaskA;
+  const maskB = settings.excludeLimitFail
+    ? filterValuesByLimits(dataB.values, baseMaskB, columnB.upper, columnB.lower)
+    : baseMaskB;
   const pair = analyzeColumnPair(
-    effectiveColumn(datasetA.columns[indexA], settings),
+    columnA,
     dataA,
-    excludeFail ? datasetA.statusPass : null,
-    effectiveColumn(datasetB.columns[indexB], settings),
+    maskA,
+    columnB,
     dataB,
-    excludeFail ? datasetB.statusPass : null,
+    maskB,
     settings.binCount,
     settings.lowerRange,
     settings.upperRange,
-    settings.showLimits,
+    mergeLimitsIntoDomain(settings),
   );
   return { indexA, indexB, pair };
 }
@@ -266,4 +284,25 @@ export async function loadCorrelation(
     yUpper: colY.upper,
     yLower: colY.lower,
   };
+}
+
+
+/** 读取某个测试项的累加 limits 分析结果（命名/过滤/绘图域与页面累加图一致）。 */
+export async function loadAccumulatedAnalyses<T extends { upper: number | null; lower: number | null }>(
+  dataset: ParsedDataset | null,
+  name: string,
+  entries: T[],
+  settings: ChartSettings,
+  excludeFail: boolean,
+): Promise<Array<{ entry: T; analysis: ColumnAnalysis }>> {
+  if (!dataset || !name || entries.length === 0) return [];
+  const index = dataset.columns.findIndex((column) => column.name === name);
+  if (index < 0) return [];
+  const data = await loadColumn(dataset, index);
+  const column = dataset.columns[index];
+  const baseMask = excludeFail ? dataset.statusPass : null;
+  return entries.map((entry) => ({
+    entry,
+    analysis: analyzeAccumulatedLimit(column, data, baseMask, entry.upper, entry.lower, settings),
+  }));
 }
