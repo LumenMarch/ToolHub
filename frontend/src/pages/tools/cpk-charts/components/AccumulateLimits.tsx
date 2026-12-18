@@ -6,7 +6,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  analyzeColumn,
+  analyzeAccumulatedLimit,
   formatIndex,
   formatSpecLimit,
   type ChartSettings,
@@ -89,17 +89,16 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
   const analyses = useMemo(() => {
     if (!enabled || !dataset || !loaded || loaded.key !== key || columnIndex < 0) return [];
     const column = dataset.columns[columnIndex];
-    const mask = excludeFail ? dataset.statusPass : null;
+    const baseMask = excludeFail ? dataset.statusPass : null;
     return entries.map((entry) => ({
       entry,
-      analysis: analyzeColumn(
-        { ...column, upper: entry.upper, lower: entry.lower },
+      analysis: analyzeAccumulatedLimit(
+        column,
         loaded.values,
-        mask,
-        settings.binCount,
-        settings.lowerRange,
-        settings.upperRange,
-        settings.showLimits,
+        baseMask,
+        entry.upper,
+        entry.lower,
+        settings,
       ),
     }));
   }, [enabled, dataset, loaded, key, columnIndex, entries, excludeFail, settings]);

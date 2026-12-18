@@ -16,7 +16,11 @@ export interface MergeItem {
   hasB: boolean;
   /** 至少一份数据中该列有可解析数值（false = 纯文本/无数值列也展示） */
   hasData: boolean;
+  /** 至少一份数据中该测试项带上下规格限（上/下限任一非 null） */
+  hasLimits: boolean;
 }
+
+export type ItemScope = 'all' | 'both' | 'one';
 
 type ChartType = 'histogram' | 'cdf' | 'timeseries' | 'correlation';
 
@@ -50,6 +54,10 @@ interface OppState {
   chartType: ChartType;
   settings: ChartSettings;
   excludeFail: boolean;
+  /** 去除上下限都为空的测试项 */
+  excludeNoLimits: boolean;
+  /** 左侧测试项来源筛选：全部 / A、B 两边都有 / 仅一边 */
+  itemScope: ItemScope;
   /** 累加模式的规格限组合，键为 `accumulatedKey(uploadId, 测试项)` */
   accumulatedLimits: Record<string, AccumulatedLimit[]>;
 }
@@ -73,6 +81,8 @@ interface OppActions {
   updateSetting: <K extends keyof ChartSettings>(key: K, value: ChartSettings[K]) => void;
   setSettings: (s: ChartSettings) => void;
   setExcludeFail: (v: boolean) => void;
+  setExcludeNoLimits: (v: boolean) => void;
+  setItemScope: (v: ItemScope) => void;
   addAccumulatedLimit: (key: string, limit: { upper: number | null; lower: number | null }) => void;
   removeAccumulatedLimit: (key: string, id: string) => void;
   clearAccumulatedLimits: (key: string) => void;
@@ -97,7 +107,34 @@ function applyItemSelection(
   if (name === state.selectedName) return { selectedName: name };
   return {
     selectedName: name,
-    settings: { ...state.settings, upperRange: null, lowerRange: null },
+    // 手动 Range / Limit 是单个测试项的临时覆盖值，切换测试项后回落到新列的 CSV 自动值，
+    // 否则上一个测试项填写的 Lower/Upper Limit 会“固定”覆盖后面所有测试项。
+    settings: {
+      ...state.settings,
+      upperRange: null,
+      lowerRange: null,
+      upperLimit: null,
+      lowerLimit: null,
+    },
+  };
+}
+
+/** 新数据文件替换后，旧的单测试项手动 Limit/Range 覆盖不再适用。 */
+function clearManualLimits(settings: ChartSettings): ChartSettings {
+  if (
+    settings.upperRange === null &&
+    settings.lowerRange === null &&
+    settings.upperLimit === null &&
+    settings.lowerLimit === null
+  ) {
+    return settings;
+  }
+  return {
+    ...settings,
+    upperRange: null,
+    lowerRange: null,
+    upperLimit: null,
+    lowerLimit: null,
   };
 }
 
@@ -170,6 +207,8 @@ const initialState: OppState = {
   chartType: 'histogram',
   settings: { ...DEFAULT_CHART_SETTINGS },
   excludeFail: true,
+  excludeNoLimits: false,
+  itemScope: 'all',
   accumulatedLimits: {},
 };
 
@@ -182,7 +221,7 @@ export const useOppStore = create<OppStore>()(
       setFileNameA: (v) => set({ fileNameA: v }),
       setFileNameB: (v) => set({ fileNameB: v }),
       setDatasetA: (ds) => {
-        set({ datasetA: ds });
+        set((s) => ({ datasetA: ds, settings: clearManualLimits(s.settings) }));
         const state = get();
         if (ds && ds.columns.length > 0) {
           const exists = ds.columns.some((c) => c.name === state.selectedName);
@@ -193,7 +232,7 @@ export const useOppStore = create<OppStore>()(
           }
         }
       },
-      setDatasetB: (ds) => set({ datasetB: ds }),
+      setDatasetB: (ds) => set((s) => ({ datasetB: ds, settings: clearManualLimits(s.settings) })),
       setCompareMode: (v) => set({ compareMode: v }),
       setLoading: (v) => set({ loading: v }),
       setProgress: (v) => set({ progress: v }),
@@ -215,6 +254,8 @@ export const useOppStore = create<OppStore>()(
       updateSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
       setSettings: (s) => set({ settings: s }),
       setExcludeFail: (v) => set({ excludeFail: v }),
+      setExcludeNoLimits: (v) => set({ excludeNoLimits: v }),
+      setItemScope: (v) => set({ itemScope: v }),
       addAccumulatedLimit: (key, limit) =>
         set((s) => {
           const current = s.accumulatedLimits[key] ?? [];
@@ -251,7 +292,7 @@ export const useOppStore = create<OppStore>()(
           const uploadId = await upload.promise;
           const ds = await parseOppDataset(uploadId, file.name);
           clearColumnCache(uploadId);
-          set({ datasetA: ds, progress: 1 });
+          set((s) => ({ datasetA: ds, progress: 1, settings: clearManualLimits(s.settings) }));
           // 自动选中首项（若当前未选中或不存在）
           const state = get();
           const exists = ds.columns.some((c) => c.name === state.selectedName);
@@ -272,7 +313,7 @@ export const useOppStore = create<OppStore>()(
           const uploadId = await upload.promise;
           const ds = await parseOppDataset(uploadId, file.name);
           clearColumnCache(uploadId);
-          set({ datasetB: ds, progress: 1 });
+          set((s) => ({ datasetB: ds, progress: 1, settings: clearManualLimits(s.settings) }));
           // 与 loadFileA 相同的兜底选择：仅加载 B（或 A 已清空）时自动选中首项
           const state = get();
           const exists = ds.columns.some((c) => c.name === state.selectedName);
@@ -333,6 +374,8 @@ export const useOppStore = create<OppStore>()(
         corrYName: state.corrYName,
         compareMode: state.compareMode,
         excludeFail: state.excludeFail,
+        excludeNoLimits: state.excludeNoLimits,
+        itemScope: state.itemScope,
       }),
     },
   ),
@@ -374,12 +417,22 @@ export function getMerged(state: OppState): MergeItem[] {
 function buildMerged(state: OppState): MergeItem[] {
   const map = new Map<string, MergeItem>();
   const unitOf = new Map<string, string>();
-  // 先建立 列名 → unit 与 hasData 的索引
-  state.datasetA?.columns.forEach((c) => { unitOf.set(c.name, c.unit); });
-  state.datasetB?.columns.forEach((c) => { if (!unitOf.has(c.name)) unitOf.set(c.name, c.unit); });
+  const limitsOfA = new Map<string, boolean>();
+  const limitsOfB = new Map<string, boolean>();
+  // 先建立 列名 → unit / 规格限索引
+  state.datasetA?.columns.forEach((c) => {
+    unitOf.set(c.name, c.unit);
+    limitsOfA.set(c.name, c.upper !== null || c.lower !== null);
+  });
+  state.datasetB?.columns.forEach((c) => {
+    if (!unitOf.has(c.name)) unitOf.set(c.name, c.unit);
+    limitsOfB.set(c.name, c.upper !== null || c.lower !== null);
+  });
   const ensure = (n: string) => {
     let e = map.get(n);
-    if (!e) e = { name: n, unit: unitOf.get(n) || '', hasA: false, hasB: false, hasData: false };
+    if (!e) {
+      e = { name: n, unit: unitOf.get(n) || '', hasA: false, hasB: false, hasData: false, hasLimits: false };
+    }
     return e;
   };
   // A 的完整表头顺序
@@ -390,6 +443,7 @@ function buildMerged(state: OppState): MergeItem[] {
     const e = ensure(n);
     e.hasA = true;
     e.hasData = aCols.has(n);
+    e.hasLimits = limitsOfA.get(n) === true;
     map.set(n, e);
   }
   // B 的列（含 B 独有的新列）依 B 表头顺序追加
@@ -398,6 +452,7 @@ function buildMerged(state: OppState): MergeItem[] {
     const e = ensure(n);
     e.hasB = true;
     e.hasData = e.hasData || bCols.has(n);
+    e.hasLimits = e.hasLimits || limitsOfB.get(n) === true;
     if (!aAll.includes(n)) map.set(n, e);
     else {
       // A 中已有（含文本列）：仅补 hasB，但需保持 A 顺序中的位置
@@ -407,7 +462,10 @@ function buildMerged(state: OppState): MergeItem[] {
   return Array.from(map.values());
 }
 
-export function getFiltered(state: OppState): MergeItem[] {
+function cachedFilteredItems(
+  state: OppState,
+  scope: ItemScope | 'base',
+): MergeItem[] {
   const merged = getMerged(state);
   const q = state.query.trim();
   const keyA = state.datasetA ?? (EMPTY_DATASET as ParsedDataset);
@@ -422,29 +480,49 @@ export function getFiltered(state: OppState): MergeItem[] {
     byQ = new Map<string, MergeItem[]>();
     sub.set(keyB, byQ);
   }
-  const cacheKey = `${state.excludeFail ? '1' : '0'}|${q}`;
+  const cacheKey = `${state.excludeFail ? '1' : '0'}|${state.excludeNoLimits ? '1' : '0'}|${scope}|${q}`;
   const hit = byQ.get(cacheKey);
   if (hit) return hit;
-  let out = merged;
-  if (state.excludeFail) {
-    // 去除不良时同时隐藏表头带 ERROR 的异常列；NO DATA 项不受影响
-    out = out.filter((m) => !/ERROR/i.test(m.name));
-  }
-  if (q) {
-    // 使用 grep 兼容层：非法正则回落为 includes
-    try {
-      const sanitized = q.replace(/^\s*\(\?i\)\s*/, '');
-      const re = new RegExp(sanitized, 'i');
-      out = out.filter((m) => re.test(m.name));
-    } catch {
-      const low = q.toLowerCase();
-      out = out.filter((m) => m.name.toLowerCase().includes(low));
+  let out: MergeItem[];
+  if (scope === 'base') {
+    out = merged;
+    if (state.excludeFail) {
+      // 去除不良时同时隐藏表头带 ERROR 的异常列；NO DATA 项不受影响
+      out = out.filter((m) => !/ERROR/i.test(m.name));
     }
+    if (state.excludeNoLimits) {
+      out = out.filter((m) => m.hasLimits);
+    }
+    if (q) {
+      // 使用 grep 兼容层：非法正则回落为 includes
+      try {
+        const sanitized = q.replace(/^\s*\(\?i\)\s*/, '');
+        const re = new RegExp(sanitized, 'i');
+        out = out.filter((m) => re.test(m.name));
+      } catch {
+        const low = q.toLowerCase();
+        out = out.filter((m) => m.name.toLowerCase().includes(low));
+      }
+    }
+  } else {
+    const base = cachedFilteredItems(state, 'base');
+    out = base;
+    if (scope === 'both') out = base.filter((m) => m.hasA && m.hasB);
+    else if (scope === 'one') out = base.filter((m) => m.hasA !== m.hasB);
   }
   // 只保留最近一次查询结果：逐字输入时避免缓存随中间状态无限增长
   if (byQ.size > 0 && !byQ.has(cacheKey)) byQ.clear();
   byQ.set(cacheKey, out);
   return out;
+}
+
+/** 左侧来源筛选（两边/仅一边）的计数基准：已应用搜索、去除原数据不良、无Limits过滤，未应用来源筛选。 */
+export function getFilteredBase(state: OppState): MergeItem[] {
+  return cachedFilteredItems(state, 'base');
+}
+
+export function getFiltered(state: OppState): MergeItem[] {
+  return cachedFilteredItems(state, state.itemScope);
 }
 
 export default useOppStore;

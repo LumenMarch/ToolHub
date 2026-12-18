@@ -1,11 +1,12 @@
 // 直方图布局常量与坐标映射（组件与导出模块共用，保持单一来源）
 
 export const W = 1000;
-export const H = 300;
+// 加高绘图区：对齐参考截图比例，Y 方向有足够空间看清柱高与刻度
+export const H = 500;
 export const PLOT_LEFT = 208;
 export const PLOT_RIGHT = 988;
 export const PLOT_TOP = 40;
-export const PLOT_BOTTOM = 240;
+export const PLOT_BOTTOM = 440;
 export const PLOT_W = PLOT_RIGHT - PLOT_LEFT;
 export const PLOT_H = PLOT_BOTTOM - PLOT_TOP;
 export const SPEC_COLOR = '#ef4444';

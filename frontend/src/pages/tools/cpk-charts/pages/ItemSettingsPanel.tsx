@@ -59,11 +59,27 @@ const ItemSettingsPanel: React.FC<ItemSettingsPanelProps> = ({ view, settings, o
     </label>
   );
 
+  const excludeLimitFailCheck = (
+    <label
+      className="flex cursor-pointer items-center gap-1.5 text-xs"
+      title="按当前 Upper/Lower Limit（含手动更新值与 CSV 原值）去除超出范围的数据"
+    >
+      <input
+        type="checkbox"
+        checked={Boolean(settings.excludeLimitFail)}
+        onChange={(e) => onUpdate('excludeLimitFail', e.target.checked)}
+        className="size-3.5 accent-primary"
+      />
+      去除更新limits后不良数据
+    </label>
+  );
+
   return (
     <div className="flex flex-col gap-3 rounded-xl border bg-muted/40 px-4 py-3">
       {view === 'histogram' && (
         <>
           <div className="flex flex-wrap items-center gap-5">
+            {excludeLimitFailCheck}
             {(['showTitle', 'showStats', 'showLimits', 'showCounts', 'showOutlines', 'showPercentage'] as Array<keyof ChartSettings>).map((k) => check(k))}
           </div>
           <div className="flex flex-wrap items-center gap-4">
@@ -82,6 +98,7 @@ const ItemSettingsPanel: React.FC<ItemSettingsPanelProps> = ({ view, settings, o
       {view === 'cdf' && (
         <>
           <div className="flex flex-wrap items-center gap-5">
+            {excludeLimitFailCheck}
             {(['showTitle', 'showStats', 'showLimits', 'cdfLog', 'cdfShowHundredths', 'cdfFill'] as Array<keyof ChartSettings>).map((k) => check(k))}
             <label className="flex items-center gap-2 text-xs">
               CDF Type
@@ -110,6 +127,7 @@ const ItemSettingsPanel: React.FC<ItemSettingsPanelProps> = ({ view, settings, o
       {view === 'timeseries' && (
         <>
           <div className="flex flex-wrap items-center gap-5">
+            {excludeLimitFailCheck}
             {(['showTitle', 'showStats', 'showLimits', 'tsLines', 'tsFill', 'tsMean'] as Array<keyof ChartSettings>).map((k) => check(k))}
           <label className="flex items-center gap-2 text-xs">
             Line Width

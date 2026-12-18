@@ -2,8 +2,11 @@
 import type { AxiosResponse } from 'axios';
 import api from '../../../../api/axios';
 import {
+  analyzeAccumulatedLimit,
   analyzeColumn,
   analyzeColumnPair,
+  filterValuesByLimits,
+  mergeLimitsIntoDomain,
   type ChartSettings,
   type ColumnAnalysis,
   type TestColumn,
@@ -57,14 +60,19 @@ async function singleAnalysis(
   excludeFail: boolean,
 ): Promise<ColumnAnalysis> {
   const data = await loadColumn(dataset, index);
+  const column = effectiveColumn(dataset.columns[index], settings);
+  const baseMask = excludeFail ? dataset.statusPass : null;
+  const mask = settings.excludeLimitFail
+    ? filterValuesByLimits(data.values, baseMask, column.upper, column.lower)
+    : baseMask;
   return analyzeColumn(
-    effectiveColumn(dataset.columns[index], settings),
+    column,
     data,
-    excludeFail ? dataset.statusPass : null,
+    mask,
     settings.binCount,
     settings.lowerRange,
     settings.upperRange,
-    settings.showLimits,
+    mergeLimitsIntoDomain(settings),
   );
 }
 
@@ -80,17 +88,27 @@ async function pairedAnalysis(
     loadColumn(datasetA, indexA),
     loadColumn(datasetB, indexB),
   ]);
+  const columnA = effectiveColumn(datasetA.columns[indexA], settings);
+  const columnB = effectiveColumn(datasetB.columns[indexB], settings);
+  const baseMaskA = excludeFail ? datasetA.statusPass : null;
+  const baseMaskB = excludeFail ? datasetB.statusPass : null;
+  const maskA = settings.excludeLimitFail
+    ? filterValuesByLimits(dataA.values, baseMaskA, columnA.upper, columnA.lower)
+    : baseMaskA;
+  const maskB = settings.excludeLimitFail
+    ? filterValuesByLimits(dataB.values, baseMaskB, columnB.upper, columnB.lower)
+    : baseMaskB;
   return analyzeColumnPair(
-    effectiveColumn(datasetA.columns[indexA], settings),
+    columnA,
     dataA,
-    excludeFail ? datasetA.statusPass : null,
-    effectiveColumn(datasetB.columns[indexB], settings),
+    maskA,
+    columnB,
     dataB,
-    excludeFail ? datasetB.statusPass : null,
+    maskB,
     settings.binCount,
     settings.lowerRange,
     settings.upperRange,
-    settings.showLimits,
+    mergeLimitsIntoDomain(settings),
   );
 }
 
@@ -179,20 +197,19 @@ export async function buildItemCheckExtraImages(
         if (columnIndex < 0 || entries.length === 0) return;
         const data = await loadColumn(dataset, columnIndex);
         const column = dataset.columns[columnIndex];
-        const mask = excludeFail ? dataset.statusPass : null;
+        const baseMask = excludeFail ? dataset.statusPass : null;
         const count = Math.min(columns, entries.length);
         // 同一测试项的累加图并行渲染，避免循环内逐个 await
         const cells = await Promise.all(
           Array.from({ length: count }, async (_, entryIndex) => {
             const entry = entries[entryIndex];
-            const analysis = analyzeColumn(
-              { ...column, upper: entry.upper, lower: entry.lower },
+            const analysis = analyzeAccumulatedLimit(
+              column,
               data,
-              mask,
-              settings.binCount,
-              settings.lowerRange,
-              settings.upperRange,
-              settings.showLimits,
+              baseMask,
+              entry.upper,
+              entry.lower,
+              settings,
             );
             return blobToBase64(await svgToPng(renderSvgFor(analysis, settings, view)));
           }),

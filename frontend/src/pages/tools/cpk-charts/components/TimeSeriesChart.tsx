@@ -105,9 +105,9 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({ analysis, settings, s
           <rect x={PLOT_LEFT} y={PLOT_TOP} width={PLOT_RIGHT - PLOT_LEFT} height={PLOT_BOTTOM - PLOT_TOP} />
         </clipPath>
       </defs>
-      {settings.showTitle && analysis && (<text x={W / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill="currentColor">{analysis.column.name}{unitSuffix}</text>)}
+      {settings.showTitle && analysis && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={20} textAnchor="middle" fontSize={14} fontWeight={700} fill="currentColor">{analysis.column.name}{unitSuffix}</text>)}
       {settings.showStats && analysis && (<StatsLabels stat={analysis.stat} extraStats={extraStats} />)}
-      {yTicks.map((t) => { const y = Math.round(mapRange(t, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP)); return (<g key={t}><line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={0.45} strokeWidth={1} /><text x={PLOT_LEFT - 12} y={y + 3.5} textAnchor="end" fontSize={9} fontWeight={500} fill="currentColor">{formatTick(t)}</text></g>); })}
+      {yTicks.map((t) => { const y = Math.round(mapRange(t, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP)); return (<g key={t}><line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={0.45} strokeWidth={1} /><text x={PLOT_LEFT - 12} y={y + 4} textAnchor="end" fontSize={11} fontWeight={500} fill="currentColor">{formatTick(t)}</text></g>); })}
       {yMinor.map((v) => { const y = Math.round(mapRange(v, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP)); return (<line key={"ym-" + v} x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={0.18} strokeWidth={1} />); })}
       <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={PLOT_TOP} y2={PLOT_TOP} stroke="currentColor" strokeOpacity={0.6} strokeWidth={1} />
       {settings.tsMean && analysis && analysis.values.length > 0 && !Number.isNaN(mean) && (<line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={mapRange(mean, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP)} y2={mapRange(mean, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP)} stroke="currentColor" strokeOpacity={0.55} strokeWidth={1} strokeDasharray="5 4" />)}
@@ -120,9 +120,9 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({ analysis, settings, s
       {/* Data Ticks（None/O/+/x），对齐 OPP theTimeSeriesPlotSymbol */}
       {settings.dataSymbol !== 'none' && analysis && analysis.values.map((v, i) => { const cx = mapRange(i, xLo, xHi, PLOT_LEFT, PLOT_RIGHT); const cy = mapRange(v, yTickLo, yTickHi, PLOT_BOTTOM, PLOT_TOP); return symbolEl(cx, cy, stroke || '#2563eb', 2.6); })}
       <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM} stroke="currentColor" strokeWidth={1.75} />
-      {xTicks.map((t) => (<g key={t}><line x1={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} x2={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} /><text x={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} y={PLOT_BOTTOM + 16} textAnchor="middle" fontSize={9} fontWeight={500} fill="currentColor">{Math.round(t)}</text></g>))}
-      {analysis?.column.unit && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 32} textAnchor="middle" fontSize={9.5} fontWeight={500} fill="currentColor">{analysis.column.unit}</text>)}
-      <text x={PLOT_LEFT - 32} y={PLOT_TOP + PLOT_H / 2} textAnchor="middle" fontSize={8} fontWeight={600} fill="currentColor" transform={`rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})`}>Value</text>
+      {xTicks.map((t) => (<g key={t}><line x1={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} x2={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} /><text x={mapRange(t, xLo, xHi, PLOT_LEFT, PLOT_RIGHT)} y={PLOT_BOTTOM + 18} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{Math.round(t)}</text></g>))}
+      {analysis?.column.unit && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 36} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{analysis.column.unit}</text>)}
+      <text x={PLOT_LEFT - 32} y={PLOT_TOP + PLOT_H / 2} textAnchor="middle" fontSize={10} fontWeight={600} fill="currentColor" transform={`rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})`}>Value</text>
       {settings.legendEnabled && analysis && (
         <PlotLegend
           entries={[

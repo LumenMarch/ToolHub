@@ -93,7 +93,7 @@ const CorrelationChart: React.FC<CorrelationChartProps> = ({ pair, settings }) =
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="font-sans text-foreground" role="img" aria-label="Correlation 相关性散点图" preserveAspectRatio="xMidYMid meet">
       {s.showTitle && (
-        <text x={W / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill="currentColor">
+        <text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill="currentColor">
           {`${pair.xName} vs ${pair.yName}${corr.r !== null ? `  (r=${corr.r.toFixed(4)})` : ''}`}
         </text>
       )}

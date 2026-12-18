@@ -8,7 +8,7 @@ import {
   type MergeItem,
 } from '../store/useOppStore';
 import type { ChartSettings } from './stats';
-import { exportChartPng, exportComparedByName, exportCorrelationPng } from './export';
+import { exportAccumulatedCharts, exportChartPng, exportComparedByName, exportCorrelationPng } from './export';
 import {
   buildItemCheckExtraImages,
   buildItemCheckImages,
@@ -28,6 +28,7 @@ interface ExportActionsParams {
   datasetB: ParsedDataset | null;
   fileNameA: string;
   fileNameB: string;
+  selectedName: string;
   settings: ChartSettings;
   chartType: string;
   excludeFail: boolean;
@@ -44,6 +45,7 @@ export function useExportActions({
   datasetB,
   fileNameA,
   fileNameB,
+  selectedName,
   settings,
   chartType,
   excludeFail,
@@ -63,6 +65,26 @@ export function useExportActions({
       // 两个文件都存在时导出当前 Item 的两张图，用 A_/B_ 前缀区分来源
       if (activeA) await exportChartPng(activeA.analysis, settings, 'A');
       if (datasetB && activeB) await exportChartPng(activeB.analysis, settings, 'B');
+      // 累加模式的 limits 图也一并导出
+      if (chartType !== 'correlation' && selectedName) {
+        const dataset = datasetA ?? datasetB;
+        if (dataset) {
+          const entries = accumulatedLimits[accumulatedKey(dataset.uploadId, selectedName)] ?? [];
+          if (entries.length > 0) {
+            const prefix = hasBothDatasets ? (dataset === datasetB ? 'B' : 'A') : '';
+            const view = chartType === 'cdf' ? 'cdf' : chartType === 'timeseries' ? 'timeseries' : 'histogram';
+            await exportAccumulatedCharts(
+              dataset,
+              selectedName,
+              entries,
+              settings,
+              excludeFail,
+              view,
+              prefix,
+            );
+          }
+        }
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : '图片导出失败');
     } finally {
@@ -100,6 +122,7 @@ export function useExportActions({
         settings,
         (done, total) => setExporting({ kind: 'all', done, total }),
         excludeFail,
+        accumulatedLimits,
       );
     } catch (err) {
       onError(err instanceof Error ? err.message : '批量导出失败');

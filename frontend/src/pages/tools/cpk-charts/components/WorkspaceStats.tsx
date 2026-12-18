@@ -2,7 +2,7 @@
 import React from 'react';
 
 import type { ActiveAnalysis } from '../lib/dataset';
-import { formatIndex, formatValue, type ColumnAnalysis } from '../lib/stats';
+import { buildStatRows, formatIndex, formatValue, limitStatRows, type ColumnAnalysis } from '../lib/stats';
 
 const STAT_ROWS = ['Cpk', 'Cpu', 'Cpl', 'Mean', 'Std. Dev.', 'Data Count', 'Failure Count'] as const;
 
@@ -16,28 +16,22 @@ interface WorkspaceStatsProps {
 }
 
 /** 单测试项统计网格（histogram/cdf/timeseries，非双数据集对比时显示）。 */
-const SingleStats: React.FC<{ analysis: ColumnAnalysis }> = ({ analysis }) => (
-  <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4">
-    {[
-      { label: 'Data Count', value: String(analysis.stat.count) },
-      { label: 'NA Count', value: String(analysis.stat.naCount) },
-      {
-        label: 'Failure Count',
-        value: `${analysis.stat.failureCount} (${analysis.stat.failureRate.toFixed(2)}%)`,
-      },
-      { label: 'Cpk', value: formatIndex(analysis.stat.cpk) },
-      { label: 'Mean', value: formatValue(analysis.stat.mean) },
-      { label: 'Std. Dev.', value: formatValue(analysis.stat.stdDev) },
-      { label: 'Cpu', value: formatIndex(analysis.stat.cpu) },
-      { label: 'Cpl', value: formatIndex(analysis.stat.cpl) },
-    ].map((metric) => (
-      <div key={metric.label} className="bg-background p-3">
-        <p className="text-[0.625rem] text-muted-foreground">{metric.label}</p>
-        <p className="mt-1 text-sm font-medium tabular-nums">{metric.value}</p>
-      </div>
-    ))}
-  </div>
-);
+const SingleStats: React.FC<{ analysis: ColumnAnalysis }> = ({ analysis }) => {
+  // 与图表左侧标签共用 buildStatRows：字段顺序、Max/Min、Upper/Lower 以及数值格式完全一致
+  const rows = buildStatRows(analysis.stat, limitStatRows(analysis.column));
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4">
+      {rows.map((metric) => (
+        <div key={metric.label} className="bg-background p-3">
+          <p className="text-xs text-muted-foreground">{metric.label}</p>
+          <p className={`mt-1 text-base font-medium tabular-nums ${metric.failure ? 'text-status-danger-foreground' : ''}`}>
+            {metric.value}
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 /** 对比表单元格取值：模块级纯函数，避免每次渲染重建。 */
 function pickStat(analysis: ActiveAnalysis, row: (typeof STAT_ROWS)[number]): string {

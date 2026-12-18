@@ -1,5 +1,6 @@
 // CPK 统计引擎：均值 / 标准差 / Cpu / Cpl / Cpk / 直方图分箱
 // 公式与产线测试系统一致：Cpu=(USL-mean)/(3σ)  Cpl=(mean-LSL)/(3σ)  Cpk=min(Cpu,Cpl)
+import { cptNiceNum } from './layout';
 
 /** 单次遍历求极值：避免对大样本数组使用展开参数导致超出调用栈上限。 */
 export function minMax(values: number[]): [number, number] {
@@ -148,7 +149,8 @@ export function stdDev(values: number[], m: number): number {
 
 /**
  * 直方图分箱（对齐 OPP histogramBinsGenerateWithReturnSet: 反编译实现）：
- * - 默认域 = floor(dataMin)-1 ~ ceil(dataMax)+1；常量数据改为 max×1.1 / min×0.9 且整体偏移 1 bin；
+ * - 默认域 = 数据范围两侧按 nice 值自适应留白（约 5%），避免固定 ±1 在窄区间下左右空白过多；
+ *   常量数据改为 max×1.1 / min×0.9 且整体偏移 1 bin；
  * - 手动 Range 覆盖；规格限仅在其显示开启时并入域（OPP 受 displayLimits 控制）；
  * - 越界样本丢弃（不入任何柱，OPP 分箱越界时同样丢弃）；
  * - percent 分母 = 计入柱的样本总数（OPP generateDataWithCounts 的累加总数）。
@@ -186,9 +188,11 @@ export function computeBins(
       hi = lo + 2;
     }
   } else {
-    // 对齐 OPP（反编译实证）：X 轴基准 = floor(dataMin)-1 ~ ceil(dataMax)+1
-    lo = Math.floor(lo) - 1;
-    hi = Math.ceil(hi) + 1;
+    // 按数据跨度自适应留白（nice 值，约 4%~10%），避免固定 ±1 在窄区间下把柱子挤在中间
+    const dataSpan = hi - lo;
+    const pad = cptNiceNum(dataSpan * 0.05) || dataSpan * 0.05;
+    lo -= pad;
+    hi += pad;
   }
   // 手动显示范围（Range）覆盖 X 轴范围（对齐 OPP 设置面板 Upper/Lower Range）
   if (rangeLo !== null) lo = rangeLo;
@@ -289,8 +293,11 @@ export function analyzeColumnPair(
         hi = lo + 2;
       }
     } else {
-      lo = Math.floor(lo) - 1;
-      hi = Math.ceil(hi) + 1;
+      // 与单图一致：按合并样本跨度自适应留白，避免左右出现大面积空白
+      const dataSpan = hi - lo;
+      const pad = cptNiceNum(dataSpan * 0.05) || dataSpan * 0.05;
+      lo -= pad;
+      hi += pad;
     }
     if (rangeLo !== null) lo = rangeLo;
     if (rangeHi !== null) hi = rangeHi;
@@ -465,6 +472,28 @@ export function analyzeColumn(
   };
 }
 
+/** 按规格限过滤数据：超出有效上下限的有限数值行在掩码中置 0；NaN/空值行保持原状态由 prepareValues 处理。 */
+export function filterValuesByLimits(
+  values: Float64Array,
+  baseMask: Uint8Array | null,
+  upper: number | null,
+  lower: number | null,
+): Uint8Array | null {
+  if ((upper === null && lower === null) || values.length === 0) return baseMask;
+  let result = baseMask;
+  for (let i = 0; i < values.length; i += 1) {
+    if (baseMask !== null && baseMask[i] === 0) continue;
+    const v = values[i];
+    if (!Number.isFinite(v)) continue;
+    if ((upper !== null && v > upper) || (lower !== null && v < lower)) {
+      if (result === null) result = new Uint8Array(values.length).fill(1);
+      else if (result === baseMask) result = baseMask.slice();
+      result[i] = 0;
+    }
+  }
+  return result;
+}
+
 /** 规格限格式化：整数/小数统一去尾零，空限制显示为 —。 */
 export function formatSpecLimit(value: number | null): string {
   return value === null ? '—' : String(Number(value.toFixed(6)));
@@ -606,6 +635,8 @@ export interface ChartSettings {
   upperLimit: number | null;
   /** 手动下规格限（null=沿用 CSV / 不设置） */
   lowerLimit: number | null;
+  /** 去除更新 limits 后超出规格限范围的数据（按有效 Upper/Lower Limit 过滤样本） */
+  excludeLimitFail: boolean;
   /** 手动显示范围上限（X 轴，null=自动） */
   upperRange: number | null;
   /** 手动显示范围下限（X 轴，null=自动） */
@@ -646,6 +677,17 @@ export interface ChartSettings {
   corrOutlierSigma: number | null;
 }
 
+/**
+ * 规格限是否并入 X 轴绘图域。
+ * 勾选“去除更新limits后不良数据”后只用过滤后的样本定域，避免远侧规格限
+ * 把集中在窄区间内的柱子挤到坐标轴一端。
+ */
+export function mergeLimitsIntoDomain(
+  settings: Pick<ChartSettings, 'showLimits' | 'excludeLimitFail'>,
+): boolean {
+  return settings.showLimits && !settings.excludeLimitFail;
+}
+
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showTitle: true,
   showStats: true,
@@ -657,6 +699,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   yUpper: null,
   upperLimit: null,
   lowerLimit: null,
+  excludeLimitFail: false,
   upperRange: null,
   lowerRange: null,
   cdfLog: false,
@@ -677,6 +720,87 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   corrHighlightOutliers: false,
   corrOutlierSigma: 3,
 };
+
+
+/** 统计块展示行：页面左侧标签、底部统计卡片、导出 SVG 共用同一份字段与顺序。 */
+export interface StatDisplayRow {
+  label: string;
+  value: string;
+  emphasize?: boolean;
+  failure?: boolean;
+}
+
+export function buildStatRows(
+  stat: ColumnStat,
+  extraStats: Array<{ label: string; value: string }> = [],
+): StatDisplayRow[] {
+  return [
+    { label: 'Data Count', value: String(stat.count) },
+    { label: 'NA Count', value: String(stat.naCount) },
+    {
+      label: 'Failure Count',
+      value: `${stat.failureCount} (${stat.failureRate.toFixed(2)}%)`,
+      failure: stat.failureCount > 0,
+    },
+    { label: 'Max', value: formatValue(stat.max) },
+    { label: 'Min', value: formatValue(stat.min) },
+    { label: 'Mean', value: formatValue(stat.mean) },
+    { label: 'Std. Dev.', value: formatValue(stat.stdDev) },
+    { label: 'Cpu', value: formatIndex(stat.cpu) },
+    { label: 'Cpl', value: formatIndex(stat.cpl) },
+    { label: 'Cpk', value: formatIndex(stat.cpk), emphasize: true },
+    ...extraStats.map((item) => ({ label: item.label, value: item.value })),
+  ];
+}
+
+/** 当前列存在上下规格限时追加的 Upper/Lower 行（与图表左侧标签共用）。 */
+export function limitStatRows(
+  column: Pick<TestColumn, 'upper' | 'lower'> | null | undefined,
+): Array<{ label: string; value: string }> {
+  if (!column || (column.upper === null && column.lower === null)) return [];
+  return [
+    { label: 'Upper', value: formatSpecLimit(column.upper) },
+    { label: 'Lower', value: formatSpecLimit(column.lower) },
+  ];
+}
+
+/** 累加模式追加图的命名：测试项_(lower-xxx_upper-xxx)。 */
+export function accumulatedLimitName(
+  baseName: string,
+  upper: number | null,
+  lower: number | null,
+): string {
+  return `${baseName}_(lower-${formatSpecLimit(lower)}_upper-${formatSpecLimit(upper)})`;
+}
+
+/** 按累加模式的一组 limits 计算分析结果（自动使用该组 limits 命名、过滤和绘图域规则）。 */
+export function analyzeAccumulatedLimit(
+  column: TestColumn,
+  values: ColumnValues,
+  baseMask: Uint8Array | null,
+  upper: number | null,
+  lower: number | null,
+  settings: ChartSettings,
+): ColumnAnalysis {
+  const columnEff: TestColumn = {
+    ...column,
+    name: accumulatedLimitName(column.name, upper, lower),
+    upper,
+    lower,
+  };
+  const mask = settings.excludeLimitFail
+    ? filterValuesByLimits(values.values, baseMask, upper, lower)
+    : baseMask;
+  return analyzeColumn(
+    columnEff,
+    values,
+    mask,
+    settings.binCount,
+    settings.lowerRange,
+    settings.upperRange,
+    mergeLimitsIntoDomain(settings),
+  );
+}
 
 /**
  * 直方图柱顶标签格式化：

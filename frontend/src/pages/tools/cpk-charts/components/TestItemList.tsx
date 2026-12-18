@@ -1,10 +1,10 @@
 // 测试项列表（左侧栏）— 点击选中测试项；含 GREP 搜索与来源徽章
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useShallow } from 'zustand/react/shallow';
-import useOppStore, { getFiltered, getMerged } from '../store/useOppStore';
+import useOppStore, { getFiltered, getFilteredBase, getMerged } from '../store/useOppStore';
 import { shortName } from '../lib/stats';
 
 const TestItemList: React.FC = () => {
@@ -14,6 +14,17 @@ const TestItemList: React.FC = () => {
   const selectedName = useOppStore((s) => s.selectedName);
   const merged = useOppStore(useShallow((s) => getMerged(s)));
   const filtered = useOppStore(useShallow((s) => getFiltered(s)));
+  const baseFiltered = useOppStore(useShallow((s) => getFilteredBase(s)));
+  const itemScope = useOppStore((s) => s.itemScope);
+  const setItemScope = useOppStore((s) => s.setItemScope);
+  const scopeCounts = useMemo(
+    () => ({
+      all: baseFiltered.length,
+      both: baseFiltered.filter((m) => m.hasA && m.hasB).length,
+      one: baseFiltered.filter((m) => m.hasA !== m.hasB).length,
+    }),
+    [baseFiltered],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -29,13 +40,42 @@ const TestItemList: React.FC = () => {
         />
       </div>
       <div className="flex flex-wrap items-center gap-1.5 text-[0.625rem] text-muted-foreground">
-        <span className="rounded-md border px-2 py-0.5">共 {filtered.length} 项</span>
-        <span className="rounded-md border border-status-success-foreground bg-status-success-surface px-2 py-0.5 text-status-success-foreground">
-          {filtered.filter((m) => m.hasA && m.hasB).length} 两边
-        </span>
-        <span className="rounded-md border border-status-warning-foreground bg-status-warning-surface px-2 py-0.5 text-status-warning-foreground">
-          {filtered.filter((m) => m.hasA !== m.hasB).length} 仅一边
-        </span>
+        <button
+          type="button"
+          aria-pressed={itemScope === 'all'}
+          onClick={() => setItemScope('all')}
+          className={cn(
+            'cursor-pointer rounded-md border px-2 py-0.5 transition-colors hover:bg-muted',
+            itemScope === 'all' && 'border-primary text-foreground ring-2 ring-primary/25',
+          )}
+          title="显示全部测试项"
+        >
+          共 {scopeCounts.all} 项
+        </button>
+        <button
+          type="button"
+          aria-pressed={itemScope === 'both'}
+          onClick={() => setItemScope(itemScope === 'both' ? 'all' : 'both')}
+          className={cn(
+            'cursor-pointer rounded-md border border-status-success-foreground bg-status-success-surface px-2 py-0.5 text-status-success-foreground transition-colors hover:brightness-95',
+            itemScope === 'both' && 'ring-2 ring-status-success-foreground/40',
+          )}
+          title="只显示 A、B 两份数据都有的测试项"
+        >
+          {scopeCounts.both} 两边
+        </button>
+        <button
+          type="button"
+          aria-pressed={itemScope === 'one'}
+          onClick={() => setItemScope(itemScope === 'one' ? 'all' : 'one')}
+          className={cn(
+            'cursor-pointer rounded-md border border-status-warning-foreground bg-status-warning-surface px-2 py-0.5 text-status-warning-foreground transition-colors hover:brightness-95',
+            itemScope === 'one' && 'ring-2 ring-status-warning-foreground/40',
+          )}
+          title="只显示仅其中一份数据有的测试项"
+        >
+          {scopeCounts.one} 仅一边
+        </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto rounded-lg border bg-background [scrollbar-width:thin] [scrollbar-color:hsl(var(--muted-foreground)/0.35)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-muted-foreground/35 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb:hover]:bg-muted-foreground/60">

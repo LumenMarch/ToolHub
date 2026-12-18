@@ -80,6 +80,7 @@ const Export: React.FC = () => {
     datasetB,
     fileNameA,
     fileNameB,
+    selectedName,
     settings,
     chartType,
     excludeFail,

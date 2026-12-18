@@ -98,9 +98,9 @@ const CdfChart: React.FC<CdfChartProps> = ({ analysis, settings, secondary, seco
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="font-sans text-foreground" role="img" aria-label="CDF 累积分布图" preserveAspectRatio="xMidYMid meet">
-      {settings.showTitle && analysis && (<text x={W / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill="currentColor">{analysis.column.name}{unitSuffix}</text>)}
+      {settings.showTitle && analysis && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={20} textAnchor="middle" fontSize={14} fontWeight={700} fill="currentColor">{analysis.column.name}{unitSuffix}</text>)}
       {settings.showStats && analysis && (<StatsLabels stat={analysis.stat} extraStats={extraStats} />)}
-      {yTicks.map((t) => { const y = yOf(t); return (<g key={t}><line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={t === 0 ? 0.9 : 0.45} strokeWidth={1} /><text x={PLOT_LEFT - 12} y={y + 3.5} textAnchor="end" fontSize={9} fontWeight={500} fill="currentColor">{yLabel(t)}</text></g>); })}
+      {yTicks.map((t) => { const y = yOf(t); return (<g key={t}><line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={t === 0 ? 0.9 : 0.45} strokeWidth={1} /><text x={PLOT_LEFT - 12} y={y + 4} textAnchor="end" fontSize={11} fontWeight={500} fill="currentColor">{yLabel(t)}</text></g>); })}
       {yMinor.map((v) => { const y = yOf(v); return (<line key={'ym-' + v} x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={y} y2={y} stroke="currentColor" strokeOpacity={0.18} strokeWidth={1} />); })}
       <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={PLOT_TOP} y2={PLOT_TOP} stroke="currentColor" strokeOpacity={0.6} strokeWidth={1} />
       {settings.cdfFill && mainClosed && (<path d={mainClosed} fill={stroke || '#2563eb'} opacity={0.15} />)}
@@ -110,9 +110,9 @@ const CdfChart: React.FC<CdfChartProps> = ({ analysis, settings, secondary, seco
       {analysis && settings.showLimits && analysis.column.lower !== null && limX(analysis.column.lower) >= PLOT_LEFT && limX(analysis.column.lower) <= PLOT_RIGHT && (<line x1={limX(analysis.column.lower)} x2={limX(analysis.column.lower)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={2} strokeDasharray="4 3" />)}
       <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM} stroke="currentColor" strokeWidth={1.75} />
       {xMinor.map((v) => (<line key={'mn-' + v} x1={mapX(dlo, dhi, v)} x2={mapX(dlo, dhi, v)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 2.5} stroke="currentColor" strokeWidth={0.75} />))}
-      {xTicks.map((t) => (<g key={t}><line x1={mapX(dlo, dhi, t)} x2={mapX(dlo, dhi, t)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} /><text x={mapX(dlo, dhi, t)} y={PLOT_BOTTOM + 16} textAnchor="middle" fontSize={9} fontWeight={500} fill="currentColor">{formatTick(t)}</text></g>))}
-      {analysis?.column.unit && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 32} textAnchor="middle" fontSize={9.5} fontWeight={500} fill="currentColor">{analysis.column.unit}</text>)}
-      <text x={PLOT_LEFT - 32} y={PLOT_TOP + PLOT_H / 2} textAnchor="middle" fontSize={8} fontWeight={600} fill="currentColor" transform={`rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})`}>Probability</text>
+      {xTicks.map((t) => (<g key={t}><line x1={mapX(dlo, dhi, t)} x2={mapX(dlo, dhi, t)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} /><text x={mapX(dlo, dhi, t)} y={PLOT_BOTTOM + 18} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{formatTick(t)}</text></g>))}
+      {analysis?.column.unit && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={PLOT_BOTTOM + 36} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{analysis.column.unit}</text>)}
+      <text x={PLOT_LEFT - 32} y={PLOT_TOP + PLOT_H / 2} textAnchor="middle" fontSize={10} fontWeight={600} fill="currentColor" transform={`rotate(-90 ${PLOT_LEFT - 32} ${PLOT_TOP + PLOT_H / 2})`}>Probability</text>
       {settings.legendEnabled && analysis && (
         <PlotLegend
           entries={[
