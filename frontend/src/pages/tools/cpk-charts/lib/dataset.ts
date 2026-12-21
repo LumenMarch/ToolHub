@@ -157,7 +157,12 @@ async function fetchColumn(uploadId: string, index: number): Promise<ColumnValue
   // Float64Array 要求 8 字节对齐：从偏移 4 复制一份再建视图
   const values = new Float64Array(buffer.slice(4, 4 + count * 8));
   const nonEmpty = new Uint8Array(buffer, 4 + count * 8, count);
-  return { values, nonEmpty };
+  const presentOffset = 4 + count * 9;
+  const rawPresent =
+    buffer.byteLength >= presentOffset + count
+      ? new Uint8Array(buffer, presentOffset, count)
+      : nonEmpty;
+  return { values, nonEmpty, rawPresent };
 }
 
 export function clearColumnCache(uploadId: string): void {
@@ -276,8 +281,8 @@ export async function loadCorrelation(
     yName: shortName(yName),
     valuesX: dataX.values,
     valuesY: dataY.values,
-    nonEmptyX: dataX.nonEmpty,
-    nonEmptyY: dataY.nonEmpty,
+    rawPresentX: dataX.rawPresent,
+    rawPresentY: dataY.rawPresent,
     includeMask: excludeFail ? dataset.statusPass : null,
     xUpper: colX.upper,
     xLower: colX.lower,

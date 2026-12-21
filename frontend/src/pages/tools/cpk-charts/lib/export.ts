@@ -25,10 +25,11 @@ import {
   analyzeColumnPair,
   limitStatRows,
   mergeLimitsIntoDomain,
-  computeCdf,
+  computeCdfSeries,
   DEFAULT_CHART_SETTINGS,
   formatHistogramTopLabel,
   formatTick,
+  histogramAutoYMax,
   correlationPoints,
   pearsonCorrelation,
   type ChartSettings,
@@ -87,11 +88,6 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
   const unitSuffix = column.unit ? ` (${column.unit})` : '';
 
   const yVal = (count: number, percent: number): number => (s.showPercentage ? percent : count);
-  // 柱计数最大值（Y 上限自动推导的依据）
-  let maxCount = 0;
-  for (const b of bins) {
-    if (b.count > maxCount) maxCount = b.count;
-  }
   let yMax: number;
   let yStep: number;
   if (s.showPercentage) {
@@ -103,16 +99,13 @@ export function renderHistogramSvg(analysis: ColumnAnalysis, settings: ChartSett
     yMax = s.yUpper;
     yStep = yMax / 5;
   } else {
-    // 对齐 OPP：上限 = 最大柱计数 + floor(maxCount × 0.1)
-    yMax = maxCount + Math.floor(maxCount * 0.1);
+    // 对齐 OPP：maxCount < 5 先 +1，再取 value + floor(value × 0.1)
+    yMax = histogramAutoYMax(bins);
     yStep = cptNiceNum(yMax / 4);
   }
   if (!(yStep > 0)) yStep = 1;
   if (!(yMax > 0)) yMax = 1;
-  const yTicks = yTicksFor(yMax, yStep);
-  // 与页面图表一致：yMax 对齐最高刻度，避免最上刻度/网格线绘制到绘图区外
-  const topTick = yTicks[yTicks.length - 1];
-  if (topTick !== undefined && topTick > yMax) yMax = topTick;
+  const yTicks = yTicksFor(yMax, yStep).filter((t) => t <= yMax + 1e-9);
   const yMinorFracs = s.showPercentage ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.8];
   const barY = (val: number): number => PLOT_BOTTOM - (val / yMax) * PLOT_H;
 
@@ -219,13 +212,7 @@ export function renderCdfSvg(analysis: ColumnAnalysis, settings: ChartSettings =
     parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + y + '" y2="' + y + '" stroke="' + TEXT_COLOR + '" stroke-opacity="0.18" stroke-width="1" />');
   });
   parts.push('<line x1="' + PLOT_LEFT + '" x2="' + PLOT_RIGHT + '" y1="' + PLOT_TOP + '" y2="' + PLOT_TOP + '" stroke="' + TEXT_COLOR + '" stroke-opacity="0.6" stroke-width="1" />');
-  const base = computeCdf(analysis.values).map((p) => ({ x: p.x, y: p.y / 100 }));
-  let mainPts = base;
-  if (s.cdfType === 'ccdf') mainPts = base.toReversed();
-  else if (s.cdfType === 'folded' && mainPts.length > 1) {
-    const half = Math.floor(mainPts.length / 2);
-    mainPts = [...mainPts.slice(0, half), ...mainPts.slice(0, half).toReversed()];
-  }
+  const mainPts = computeCdfSeries(analysis.values, s.cdfType);
   const mainC = mainPts.map((p) => xp(p.x) + ',' + yPx(p.y)).join(' ');
   if (mainC.length > 0) parts.push('<polyline points="' + mainC + '" fill="none" stroke="#2563eb" stroke-width="2" />');
   if (s.showLimits && analysis.column.upper !== null) { const x = xp(analysis.column.upper); if (x >= PLOT_LEFT && x <= PLOT_RIGHT) parts.push('<line x1="' + x + '" x2="' + x + '" y1="' + PLOT_TOP + '" y2="' + PLOT_BOTTOM + '" stroke="' + SPEC_COLOR + '" stroke-width="2" stroke-dasharray="4 3" />'); }

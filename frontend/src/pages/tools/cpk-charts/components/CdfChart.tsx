@@ -4,7 +4,7 @@
 // 选项（对齐 OPP cdfIsLog / cdfShowHundredths / displayCDFFill）：
 //   cdfLog 影响 Y 轴（log scale，range location=0.0001|0.001、length=1.0）
 import React from 'react';
-import { formatTick, type ChartSettings, type ColumnAnalysis } from '../lib/stats';
+import { computeCdfSeries, formatTick, type ChartSettings, type ColumnAnalysis } from '../lib/stats';
 import { H, PLOT_BOTTOM, PLOT_H, PLOT_LEFT, PLOT_RIGHT, PLOT_TOP, SPEC_COLOR, W, cptNiceNum, mapX, minorTicks, ticksFor, yTicksFor } from '../lib/layout';
 import PlotLegend from './PlotLegend';
 import StatsLabels from './StatsLabels';
@@ -12,32 +12,6 @@ import StatsLabels from './StatsLabels';
 // 对齐 OPP generateCDF：Y 轴 Automatic policy、preferredNumberOfMajorTicks=8
 // → interval = CPTNiceNum(span/7)；span=1.0（0~1 累积概率）→ 0.1 → 显示 10%
 const CDF_Y_INTERVAL = cptNiceNum(1 / 7);
-
-/** 累积占比序列（0~1），对齐 OPP generateCDF:withReturnData: cdfData[j]=j/n。 */
-function cdfSeq(values: number[]): Array<{ x: number; y: number }> {
-  if (values.length === 0) return [];
-  const sorted = values.toSorted((a, b) => a - b);
-  const n = sorted.length;
-  const out: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < n; i += 1) out.push({ x: sorted[i], y: n === 1 ? 1 : i / (n - 1) });
-  return out;
-}
-
-/** 按 cdfType 转换（对齐 OPP numbersForPlot）：0=CDF 正向、1=CCDF 反向、2=Folded 折叠。 */
-function cdfPointsOf(values: number[], type: 'cdf' | 'ccdf' | 'folded'): Array<{ x: number; y: number }> {
-  const base = cdfSeq(values);
-  // CCDF：互补概率 1-p，保持 X 升序，曲线单调下降
-  if (type === 'ccdf') return base.map(({ x, y }) => ({ x, y: Math.max(0, 1 - y) }));
-  if (type === 'folded') {
-    const n = base.length;
-    if (n <= 1) return base;
-    const half = Math.floor(n / 2);
-    const front = base.slice(0, half);
-    const back = base.slice(0, half).toReversed();
-    return [...front, ...back];
-  }
-  return base;
-}
 
 function yPxProb(p: number): number {
   return Math.round((PLOT_BOTTOM - p * PLOT_H) * 100) / 100;
@@ -88,8 +62,8 @@ const CdfChart: React.FC<CdfChartProps> = ({ analysis, settings, secondary, seco
   const yLabel = (p: number): string => pctLabel(p, settings.cdfShowHundredths);
 
   // 主/次数据点串（轻量计算，每渲染直接执行）
-  const mainPts = analysis ? cdfPointsOf(analysis.values, settings.cdfType) : [];
-  const secPts = secondary ? cdfPointsOf(secondary.values, settings.cdfType) : [];
+  const mainPts = analysis ? computeCdfSeries(analysis.values, settings.cdfType) : [];
+  const secPts = secondary ? computeCdfSeries(secondary.values, settings.cdfType) : [];
   const mainC = mainPts.map((p) => `${mapX(dlo, dhi, p.x)},${yOf(p.y)}`);
   const secC = secPts.map((p) => `${mapX(dlo, dhi, p.x)},${yOf(p.y)}`);
   const mainClosed = mainC.length > 0 ? `${mainC[0]} L ${mainC.join(' L ')} L ${mainC[mainC.length - 1].split(',')[0]},${PLOT_BOTTOM} L ${mainC[0].split(',')[0]},${PLOT_BOTTOM} Z` : '';
