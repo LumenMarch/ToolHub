@@ -128,17 +128,18 @@ def get_opp_column(
     index: int,
     current_user: User = Depends(require_tool_permission("cpk-charts")),
 ) -> Response:
-    """返回一列原始数值：``[u32 n][f64 × n][u8 × n]``。
+    """返回一列原始数值：``[u32 n][f64 × n][u8 × n f][u8 × n p]``。
 
-    数值里的 NaN 表示该单元没有可解析数值；u8 标记 1 = 非空（非 NA）单元，
-    前端据此还原 Data Count / NA Count 语义。
+    数值里的 NaN 表示该单元没有可解析数值；f=1 表示直方图统计计入
+    （非空且不是精确 "NA"）；p=1 表示原始单元格长度非 0（相关图沿用 OPP
+    的 GroupDataItem 语义）。
     """
     _owned_upload(upload_id, current_user.id)
     data = opp_parser.read_column(OPP_CACHE_DIR, upload_id, index)
     if data is None:
         raise HTTPException(status_code=404, detail="数据集未解析或列不存在")
-    values, flags = data
-    body = struct.pack("<I", len(flags)) + values + flags
+    values, flags, present = data
+    body = struct.pack("<I", len(flags)) + values + flags + present
     return Response(
         content=body,
         media_type="application/octet-stream",

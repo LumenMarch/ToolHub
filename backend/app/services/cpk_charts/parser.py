@@ -6,8 +6,9 @@
 - WiPAS 产线格式：header 行含 ``Serial Number|Product|Site``，其后可能有
   ``Upper/Lower Limit``、``Measurement Unit`` 等元数据行；
 - 通用 CSV / Excel：首行即表头；
-- 空串 / NA / N/A / None / Null 归一为缺失值；
-- 至少有一个可解析数值的列才算测试项，其余进入 ``skipped_columns``。
+- 数据单元格仅把空字符串与精确的大写 ``NA`` 视为缺失；其余非空文本按
+  NSString ``doubleValue`` 语义取数值前缀，无数字前缀按 0 计入统计（与 OPP 一致）；
+- 至少有一个可解析数值前缀的列才算测试项，其余进入 ``skipped_columns``。
 """
 
 from __future__ import annotations
@@ -23,10 +24,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 
-NA_TOKENS = ["", "na", "n/a", "none", "null"]
-NA_TOKEN_SET = frozenset(NA_TOKENS)
+# 近似 NSString doubleValue：取字符串开头合法的十进制浮点前缀（可带空白、符号、小数、指数）。
+_NUMERIC_PREFIX = r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
 
 # 单数据集记录数上限：按 20 列估算，5M 行约占 900MB 内存/临时文件。
 MAX_RECORDS = 5_000_000
@@ -87,6 +89,7 @@ class OppDataset:
     columns: list[OppColumn]
     values: list[pl.Series]
     non_empty: list[pl.Series]
+    raw_present: list[pl.Series]
     all_columns: list[str]
     skipped_columns: list[str]
     status_pass: pl.Series | None
@@ -122,13 +125,14 @@ class OppDataset:
         }
 
     def column_frame(self) -> pl.DataFrame:
-        """持久化用的列矩阵：v{i} 为数值（NaN 缺失），f{i} 为非空标记。"""
+        """持久化用的列矩阵：v{i} 数值（NaN 缺失）、f{i} 直方图非 NA 标记、p{i} 原始单元格是否非空。"""
         data: dict[str, pl.Series] = {}
-        for index, (values, filled) in enumerate(
-            zip(self.values, self.non_empty, strict=True)
+        for index, (values, filled, present) in enumerate(
+            zip(self.values, self.non_empty, self.raw_present, strict=True)
         ):
             data[f"v{index}"] = values
             data[f"f{index}"] = filled
+            data[f"p{index}"] = present
         return pl.DataFrame(data)
 
 
@@ -292,18 +296,47 @@ def parse_file(path: Path, filename: str = "") -> OppDataset:
         frame = _read_csv_from(path, suffix, skip_rows=header_physical)
         # 第 0 行是我们刚读过的表头，数据从 data_start 相对位置开始
         offset = max(0, data_start - header_physical)
-        data = frame.slice(offset)
+        raw_data = frame.slice(offset)
     else:
-        data = frame_all.slice(data_start)
+        raw_data = frame_all.slice(data_start)
 
-    data = data.filter(
-        pl.any_horizontal(
-            [
-                pl.col(name).cast(pl.Utf8).str.strip_chars() != ""
-                for name in data.columns
-            ]
+    sn_column = _find_column(header, _HEADER_SN)
+    start_time_column = _find_column(header, _START_TIME)
+    end_time_column = _find_column(header, _END_TIME)
+    status_column = _find_column(header, _STATUS)
+
+    # OPP 的 PDCA 格式按 SN 列定位最后一行有效数据：首 5 列总长度 >= 5，
+    # SN 非空且长度 < 30；其余尾部杂行（空行、汇总行）不计入数据集。
+    if header_index >= 0 and sn_column >= 0 and sn_column < len(raw_data.columns):
+        data_cols = list(raw_data.columns)
+        first_five = data_cols[: min(5, len(data_cols))]
+        first_five_len = sum(
+            pl.col(name).cast(pl.Utf8).fill_null("").str.len_chars()
+            for name in first_five
         )
-    )
+        sn_len = (
+            pl.col(data_cols[sn_column]).cast(pl.Utf8).fill_null("").str.len_chars()
+        )
+        valid_row = (first_five_len >= 5) & (sn_len > 0) & (sn_len < 30)
+        last_frame = (
+            raw_data.with_row_index("_opp_row")
+            .filter(valid_row)
+            .select(pl.col("_opp_row").max())
+        )
+        last_idx = last_frame.item()
+        if last_idx is None:
+            raise OppParseError("无法定位最后一行数据，可能不是有效的 CSV")
+        data = raw_data.head(int(last_idx) + 1)
+    else:
+        data = raw_data.filter(
+            pl.any_horizontal(
+                [
+                    pl.col(name).cast(pl.Utf8).str.strip_chars() != ""
+                    for name in raw_data.columns
+                ]
+            )
+        )
+
     records = data.height
     if records > MAX_RECORDS:
         raise OppParseError(f"数据行数超过上限（{MAX_RECORDS} 行），请拆分后再上传")
@@ -318,31 +351,33 @@ def parse_file(path: Path, filename: str = "") -> OppDataset:
         all_columns.append(trimmed)
         candidates.append((index, trimmed))
 
-    sn_column = _find_column(header, _HEADER_SN)
-    start_time_column = _find_column(header, _START_TIME)
-    end_time_column = _find_column(header, _END_TIME)
-    status_column = _find_column(header, _STATUS)
-
     def series_at(position: int) -> pl.Series | None:
         if position < 0 or position >= len(data_columns):
             return None
         return data[data_columns[position]].cast(pl.Utf8)
 
-    kept: list[tuple[int, str, pl.Series, pl.Series]] = []
+    kept: list[tuple[int, str, pl.Series, pl.Series, pl.Series]] = []
     skipped: list[str] = []
     for position, name in candidates:
         source = series_at(position)
         if source is None:
             skipped.append(name)
             continue
-        stripped = source.str.strip_chars()
-        lowered = stripped.str.to_lowercase()
-        non_empty = (~lowered.is_in(NA_TOKENS)).fill_null(False)
-        values = stripped.cast(pl.Float64, strict=False)
-        if not bool(values.is_not_null().any()):
+        raw = source.fill_null("")
+        # OPP：表头/列筛选要求存在数值前缀；数据值仅 empty / 精确 "NA" 视为缺失，
+        # 其余字符串走 doubleValue（无合法数字前缀时得 0）。
+        prefix = raw.str.extract(_NUMERIC_PREFIX, 1)
+        if not bool(prefix.is_not_null().any()):
             skipped.append(name)
             continue
-        kept.append((position, name, values.fill_null(float("nan")), non_empty))
+        is_missing = (raw == "") | (raw == "NA")
+        non_empty = (~is_missing).cast(pl.UInt8)
+        raw_present = (raw != "").cast(pl.UInt8)
+        parsed = prefix.cast(pl.Float64, strict=False).fill_null(0.0)
+        values_arr = parsed.to_numpy().astype("<f8", copy=True)
+        values_arr[non_empty.to_numpy() == 0] = np.nan
+        values = pl.Series("value", values_arr)
+        kept.append((position, name, values, non_empty, raw_present))
 
     if not kept:
         raise OppParseError("文件中没有可解析的数值测试项")
@@ -362,16 +397,21 @@ def parse_file(path: Path, filename: str = "") -> OppDataset:
             upper=_meta_cell(head, upper_row_index, position),
             lower=_meta_cell(head, lower_row_index, position),
         )
-        for position, name, _values, _non_empty in kept
+        for position, name, _values, _non_empty, _raw_present in kept
     ]
 
     return OppDataset(
         title=title,
         records=records,
         columns=columns,
-        values=[values for _position, _name, values, _non_empty in kept],
+        values=[values for _position, _name, values, _non_empty, _raw_present in kept],
         non_empty=[
-            non_empty.cast(pl.UInt8) for _position, _name, _values, non_empty in kept
+            non_empty.cast(pl.UInt8)
+            for _position, _name, _values, non_empty, _raw_present in kept
+        ],
+        raw_present=[
+            raw_present.cast(pl.UInt8)
+            for _position, _name, _values, _non_empty, raw_present in kept
         ],
         all_columns=all_columns,
         skipped_columns=skipped,
@@ -430,18 +470,26 @@ def read_meta(directory: Path, upload_id: str) -> dict[str, Any] | None:
 
 def read_column(
     directory: Path, upload_id: str, index: int
-) -> tuple[bytes, bytes] | None:
-    """读取一列的 (Float64 小端字节, 非空标记字节)；缺失返回 None。"""
+) -> tuple[bytes, bytes, bytes] | None:
+    """读取一列的 (Float64 小端字节, 直方图非 NA 标记, 原始单元格非空标记)；缺失返回 None。"""
     path = cache_path(directory, upload_id, "parquet")
     if not path.exists():
         return None
+    has_present = True
     try:
-        frame = pl.read_parquet(path, columns=[f"v{index}", f"f{index}"])
+        frame = pl.read_parquet(path, columns=[f"v{index}", f"f{index}", f"p{index}"])
     except (OSError, pl.exceptions.PolarsError):
-        return None
+        try:
+            frame = pl.read_parquet(path, columns=[f"v{index}", f"f{index}"])
+        except (OSError, pl.exceptions.PolarsError):
+            return None
+        has_present = False
     values = frame[f"v{index}"].to_numpy().astype("<f8", copy=False)
     flags = frame[f"f{index}"].to_numpy().astype("u1", copy=False)
-    return values.tobytes(), flags.tobytes()
+    present = (
+        frame[f"p{index}"].to_numpy().astype("u1", copy=False) if has_present else flags
+    )
+    return values.tobytes(), flags.tobytes(), present.tobytes()
 
 
 def cleanup(directory: Path, max_age_hours: int = 24 * 3) -> int:

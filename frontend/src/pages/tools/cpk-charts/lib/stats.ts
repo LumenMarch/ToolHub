@@ -1,7 +1,5 @@
 // CPK 统计引擎：均值 / 标准差 / Cpu / Cpl / Cpk / 直方图分箱
 // 公式与产线测试系统一致：Cpu=(USL-mean)/(3σ)  Cpl=(mean-LSL)/(3σ)  Cpk=min(Cpu,Cpl)
-import { cptNiceNum } from './layout';
-
 /** 单次遍历求极值：避免对大样本数组使用展开参数导致超出调用栈上限。 */
 export function minMax(values: number[]): [number, number] {
   let lo = Infinity;
@@ -11,13 +9,6 @@ export function minMax(values: number[]): [number, number] {
     if (v > hi) hi = v;
   }
   return [lo, hi];
-}
-
-/** 由极值构造 stat 的 max/min 字段（空样本时为 0）。 */
-function mmToStat(values: number[], n: number): { max: number; min: number } {
-  if (n === 0) return { max: 0, min: 0 };
-  const [lo, hi] = minMax(values);
-  return { max: hi, min: lo };
 }
 
 export interface TestColumn {
@@ -65,7 +56,7 @@ export interface ColumnAnalysis {
   bins: HistogramBin[];
   /** 绘图域 [lo, hi]，已包含规格限并向外留白 */
   domain: [number, number];
-  /** 数据范围 [lo, hi]（floor(min)-1 ~ ceil(max)+1，不含规格限并入；含手动 Range 覆盖） */
+  /** 设置面板 Upper/Lower Range 显示的域（floor(min)-1 ~ ceil(max)+1，Show Limits 开启时并入规格限，手动 Range 覆盖） */
   dataDomain: [number, number];
   /** 规格限是否落在绘图域内（决定是否绘制红线） */
   hasLimits: boolean;
@@ -74,87 +65,204 @@ export interface ColumnAnalysis {
 /** 后端下发的列数据：values 中的 NaN 表示该单元没有可解析数值。 */
 export interface ColumnValues {
   values: Float64Array;
-  /** 1 = 该行有内容且不是 NA 标记（Data Count 依据） */
+  /** 1 = 该行有内容且不是精确的 "NA"（直方图统计计入） */
   nonEmpty: Uint8Array;
+  /** 1 = 原始单元格长度非 0（相关图沿用 OPP 的 GroupDataItem 语义） */
+  rawPresent: Uint8Array;
 }
 
 interface ParsedValues {
   values: number[];
-  binValues: number[];
   naCount: number;
-  valueCount: number;
 }
 
-/** 按状态掩码过滤后，把列数据拆成“有效数值 / 空值 / 有内容无值”三类计数。 */
+/** OPP 的 maxDisplayDatum 默认值（General_maxDatum 缺省 1e15）。 */
+const MAX_DISPLAY_DATUM = 1e15;
+
+/** 按状态掩码过滤后，把列数据拆成“有效数值 / NA 计数”；与 OPP 的 multiset 语义一致。 */
 function prepareValues(data: ColumnValues, includeMask: Uint8Array | null): ParsedValues {
   const values: number[] = [];
   let naCount = 0;
-  let valueCount = 0;
   for (let i = 0; i < data.values.length; i += 1) {
     if (includeMask !== null && includeMask[i] === 0) continue;
     if (data.nonEmpty[i] === 0) {
       naCount += 1;
       continue;
     }
-    valueCount += 1;
     const v = data.values[i];
-    if (Number.isFinite(v)) values.push(v);
+    if (Number.isFinite(v) && v <= MAX_DISPLAY_DATUM && v >= -MAX_DISPLAY_DATUM) {
+      values.push(v);
+    }
   }
-  const binValues =
-    values.length > 0
-      ? values
-      : valueCount > 0
-        ? new Array<number>(valueCount).fill(0)
-        : values;
-  return { values, binValues, naCount, valueCount };
+  return { values, naCount };
 }
 
-const NA_TOKENS = new Set(['', 'na', 'n/a', 'none', 'null']);
+const NA_UNIT_TOKENS: Record<string, true> = {
+  '': true,
+  na: true,
+  'n/a': true,
+  none: true,
+  null: true,
+};
+const NUMERIC_CHARSET = /^[0-9.+-]+$/;
+const NUMERIC_PREFIX = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)/;
 
-/** 解析单元格：非数值返回 null。 */
+/** 近似 NSString doubleValue：取开头十进制数值前缀，无合法前缀返回 0。 */
+function leadingDouble(value: string): number {
+  const match = NUMERIC_PREFIX.exec(value);
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** OPP isNumeric：去空白后非空，且每个字符都属于 "0123456789.-+"；通过后再走 doubleValue。 */
 export function parseCell(raw: string): number | null {
   const v = raw.trim();
-  if (v.length === 0) return null;
-  if (NA_TOKENS.has(v.toLowerCase())) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
+  if (v.length === 0 || !NUMERIC_CHARSET.test(v)) return null;
+  return leadingDouble(v);
 }
 
 /** 测试项列定义（字符串规格限 → 数值）。 */
 export function makeColumn(name: string, unit: string, upper: string, lower: string): TestColumn {
   return {
     name,
-    unit: unit && !NA_TOKENS.has(unit.toLowerCase()) ? unit : '',
+    unit: unit && !NA_UNIT_TOKENS[unit.toLowerCase()] ? unit : '',
     upper: parseCell(upper),
     lower: parseCell(lower),
   };
 }
 
 export function mean(values: number[]): number {
-  if (values.length === 0) return 0;
+  if (values.length === 0) return Number.NaN;
   let sum = 0;
   for (const v of values) sum += v;
   return sum / values.length;
 }
 
+/** 标准差（ddof=1）：对齐 OPP，平方和按 float32 逐步累加。 */
 export function stdDev(values: number[], m: number): number {
-  if (values.length < 2) return 0;
+  if (values.length === 0) return 0;
+  if (values.length === 1) return Number.NaN;
   let acc = 0;
   for (const v of values) {
     const d = v - m;
-    acc += d * d;
+    acc = Math.fround(d * d + acc);
   }
   return Math.sqrt(acc / (values.length - 1));
 }
 
+interface HistogramFrame {
+  empty: boolean;
+  dataDomain: [number, number];
+  domain: [number, number];
+  binWidth: number;
+  binCount: number;
+  idxOffset: number;
+}
+
 /**
- * 直方图分箱（对齐 OPP histogramBinsGenerateWithReturnSet: 反编译实现）：
- * - 默认域 = 数据范围两侧按 nice 值自适应留白（约 5%），避免固定 ±1 在窄区间下左右空白过多；
- *   常量数据改为 max×1.1 / min×0.9 且整体偏移 1 bin；
- * - 手动 Range 覆盖；规格限仅在其显示开启时并入域（OPP 受 displayLimits 控制）；
- * - 越界样本丢弃（不入任何柱，OPP 分箱越界时同样丢弃）；
- * - percent 分母 = 计入柱的样本总数（OPP generateDataWithCounts 的累加总数）。
+ * 解析直方图显示域(对齐 OPP histogramBinsGenerateWithReturnSet:):
+ * - 未启用自定义 Range 时:floor(min)-1 ~ ceil(max)+1;Show Limits 开启时并入规格限;
+ * - 启用自定义 Range 时:直接使用手动范围,且不并入规格限;
+ * - dataDomain 是此规则下 updateHistogramRange 写回设置面板的 Upper/Lower Range;
+ * - 之后按 binCount 计算 binWidth(仅 binWidth==0 时做 max×1.1 / min×0.9 并整体 +1 bin)。
  */
+function resolveHistogramFrame(
+  values: number[],
+  upper: number | null,
+  lower: number | null,
+  binCount: number | null,
+  rangeLo: number | null,
+  rangeHi: number | null,
+  displayLimits: boolean,
+): HistogramFrame {
+  const emptyFrame = (): HistogramFrame => ({
+    empty: true,
+    dataDomain: [-0.5, 0.5],
+    domain: [-0.5, 0.5],
+    binWidth: 1,
+    binCount: 1,
+    idxOffset: 0,
+  });
+  if (values.length === 0) return emptyFrame();
+  const [rawLo, rawHi] = minMax(values);
+  const autoLo = Math.floor(rawLo) - 1;
+  const autoHi = Math.ceil(rawHi) + 1;
+  const customRange = rangeLo !== null || rangeHi !== null;
+  let lo = customRange ? (rangeLo ?? autoLo) : autoLo;
+  let hi = customRange ? (rangeHi ?? autoHi) : autoHi;
+  if (!customRange && displayLimits) {
+    if (lower !== null && lower < lo) lo = lower;
+    if (upper !== null && upper > hi) hi = upper;
+  }
+  if (!(hi > lo)) return emptyFrame();
+  // 对齐 OPP histogramBinsGenerateWithReturnSet: + updateHistogramRange：
+  // Range 输入框显示合并 Show Limits 之后的 histogramMin/Max。
+  const dataDomain: [number, number] = [lo, hi];
+  const safeCount =
+    typeof binCount === 'number' && Number.isFinite(binCount) && binCount > 0
+      ? binCount
+      : 75;
+  let binWidth = (hi - lo) / safeCount;
+  let idxOffset = 0;
+  if (binWidth === 0) {
+    hi *= 1.1;
+    lo *= 0.9;
+    if (!(hi > lo)) {
+      // OPP 对全 0 常量没有保护；这里保留 ±1 扩展避免坐标轴退化。
+      lo = Math.floor(rawLo) - 1;
+      hi = lo + 2;
+    } else {
+      idxOffset = 1;
+    }
+    binWidth = (hi - lo) / safeCount;
+  }
+  return {
+    empty: false,
+    dataDomain,
+    domain: [lo, lo + safeCount * binWidth],
+    binWidth,
+    binCount: safeCount,
+    idxOffset,
+  };
+}
+
+/** 按 OPP 的 (int)((v - lo) / binWidth) 截断分箱：比例在 (-1,0) 的越界样本会落入 0 号柱。 */
+function binHistogram(
+  values: number[],
+  frame: HistogramFrame,
+): { bins: HistogramBin[]; domain: [number, number] } {
+  if (frame.empty) {
+    const x0 = -0.5;
+    return {
+      bins: [{ x0, x1: x0 + 1, count: 0, percent: 0 }],
+      domain: [-0.5, 0.5],
+    };
+  }
+  const [lo] = frame.domain;
+  const counts = new Array<number>(frame.binCount).fill(0);
+  for (const v of values) {
+    const ratio = (v - lo) / frame.binWidth;
+    if (!Number.isFinite(ratio)) continue;
+    const idx = Math.trunc(ratio) + frame.idxOffset;
+    if (idx < 0 || idx >= frame.binCount) continue;
+    counts[idx] += 1;
+  }
+  let total = 0;
+  for (const c of counts) total += c;
+  const bins: HistogramBin[] = [];
+  for (let i = 0; i < frame.binCount; i += 1) {
+    bins.push({
+      x0: lo + i * frame.binWidth,
+      x1: lo + (i + 1) * frame.binWidth,
+      count: counts[i],
+      percent: total > 0 ? (counts[i] / total) * 100 : 0,
+    });
+  }
+  return { bins, domain: frame.domain };
+}
+
+/** OPP 直方图分箱：自动域 floor(min)-1 ~ ceil(max)+1 + 规格限并入，手动 Range 覆盖且不并入规格限。 */
 export function computeBins(
   values: number[],
   upper: number | null,
@@ -164,81 +272,82 @@ export function computeBins(
   rangeHi: number | null = null,
   displayLimits: boolean = true,
 ): { bins: HistogramBin[]; domain: [number, number]; dataDomain: [number, number] } {
-  const empty = (): { bins: HistogramBin[]; domain: [number, number]; dataDomain: [number, number] } => {
-    // 无有效数值：仍生成一个 0 高度柱位，让 X 轴有柱、Y 高度为 0
-    const x0 = -0.5;
+  const frame = resolveHistogramFrame(
+    values,
+    upper,
+    lower,
+    binCount,
+    rangeLo,
+    rangeHi,
+    displayLimits,
+  );
+  const { bins, domain } = binHistogram(values, frame);
+  return { bins, domain, dataDomain: frame.dataDomain };
+}
+
+/** OPP 直方图 Count 模式自动 Y 轴上限：maxCount < 5 先 +1，再加 floor(base × 0.1)。 */
+export function histogramAutoYMax(bins: HistogramBin[]): number {
+  let maxCount = 0;
+  for (const b of bins) {
+    if (b.count > maxCount) maxCount = b.count;
+  }
+  const baseMax = maxCount < 5 ? maxCount + 1 : maxCount;
+  return Math.max(1, baseMax + Math.floor(baseMax * 0.1));
+}
+
+/** 单列统计(对齐 OPP histogramBinsGenerateWithReturnSet:)。 */
+function computeColumnStat(column: TestColumn, values: number[], naCount: number): ColumnStat {
+  const n = values.length;
+  if (n === 0) {
     return {
-      bins: [{ x0, x1: x0 + 1, count: 0, percent: 0 }],
-      domain: [-0.5, 0.5],
-      dataDomain: [-0.5, 0.5],
+      count: 0,
+      naCount,
+      failureCount: 0,
+      failureRate: 0,
+      max: 0,
+      min: 0,
+      mean: Number.NaN,
+      stdDev: 0,
+      cpu: null,
+      cpl: null,
+      cpk: null,
     };
-  };
-  if (values.length === 0) return empty();
-  let [lo, hi] = minMax(values);
-  // 对齐 OPP：binSize==0（常量数据）时 max×1.1、min×0.9，且所有分箱 idx 整体 +1；
-  // 常量 0（×1.1/×0.9 后仍为 0）回退为 ±1 扩展，保证柱子可见
-  let idxOffset = 0;
-  if (lo === hi) {
-    hi *= 1.1;
-    lo *= 0.9;
-    if (hi > lo) {
-      idxOffset = 1;
-    } else {
-      lo = Math.floor(values[0] ?? 0) - 1;
-      hi = lo + 2;
+  }
+  // OPP 用 multiset 排序后的顺序累加均值与平方和。
+  const sorted = values.toSorted((a, b) => a - b);
+  const m = mean(sorted);
+  const s = stdDev(sorted, m);
+  let failureCount = 0;
+  for (const v of sorted) {
+    if (
+      (column.lower !== null && v < column.lower) ||
+      (column.upper !== null && v > column.upper)
+    ) {
+      failureCount += 1;
     }
-  } else {
-    // 按数据跨度自适应留白（nice 值，约 4%~10%），避免固定 ±1 在窄区间下把柱子挤在中间
-    const dataSpan = hi - lo;
-    const pad = cptNiceNum(dataSpan * 0.05) || dataSpan * 0.05;
-    lo -= pad;
-    hi += pad;
   }
-  // 手动显示范围（Range）覆盖 X 轴范围（对齐 OPP 设置面板 Upper/Lower Range）
-  if (rangeLo !== null) lo = rangeLo;
-  if (rangeHi !== null) hi = rangeHi;
-  if (!(hi > lo)) return empty();
-  // 超出显示范围的值被过滤，不进入柱子（NA 单独计数）；
-  // 数据全部被 Range 过滤时（visible 为空）仍保留 [lo, hi] 作为 X 轴域（对齐 OPP：
-  // custom Range 时 histogramMin/Max 直接用 Range，柱子全空而非回退到占位域）
-  const visible = values.filter((v) => v >= lo && v <= hi);
-  // 规格限并入绘图域：仅在其显示开启时（OPP displayLimits 控制是否并入 histogramMin/Max）
-  if (displayLimits) {
-    if (upper !== null) hi = Math.max(hi, upper);
-    if (lower !== null) lo = Math.min(lo, lower);
-  }
-  // dataDomain（设置面板 Upper/Lower Range 的自动显示值）= 最终 histogramMin/Max，
-  // 与 OPP updateHistogramRange 一致：含 floor/ceil±1、手动 Range、以及并入的规格限
-  const dataDomain: [number, number] = [lo, hi];
-  const span = hi - lo;
-
-  // 对齐 OPP：bin 数 = histogramBinCount（可配置，默认 75）；binSize = span/binCount
-  const safeCount = typeof binCount === 'number' && Number.isFinite(binCount) && binCount > 0 ? binCount : 75;
-  const binWidth = span / safeCount;
-
-  // 与 OPP 一致：bin 边 = histMin + i*binSize，bin 数严格 = histogramBinCount
-  const x0 = lo;
-  const binN = safeCount;
-  const counts = new Array<number>(binN).fill(0);
-  for (const v of visible) {
-    // 对齐 OPP：无 clamp，越界样本丢弃（v == hi 时 idx == binN，同样丢弃）
-    const idx = Math.floor((v - x0) / binWidth) + idxOffset;
-    if (idx < 0 || idx >= binN) continue;
-    counts[idx] += 1;
-  }
-  // 对齐 OPP：percent 分母 = 实际计入柱的样本总数
-  let total = 0;
-  for (const c of counts) total += c;
-  const bins: HistogramBin[] = [];
-  for (let i = 0; i < binN; i += 1) {
-    bins.push({
-      x0: x0 + i * binWidth,
-      x1: x0 + (i + 1) * binWidth,
-      count: counts[i],
-      percent: total > 0 ? (counts[i] / total) * 100 : 0,
-    });
-  }
-  return { bins, domain: [x0, x0 + binN * binWidth], dataDomain };
+  const cpu = column.upper !== null ? (column.upper - m) / (3 * s) : null;
+  const cpl = column.lower !== null ? (m - column.lower) / (3 * s) : null;
+  let cpk: number | null = null;
+  if (cpu !== null && cpl !== null) cpk = Math.min(cpu, cpl);
+  else if (cpu !== null) cpk = cpu;
+  else if (cpl !== null) cpk = cpl;
+  // OPP 失败率：先按 float32 做除法再乘 100。
+  const failureRate =
+    Math.fround(Math.fround(failureCount) / Math.fround(n)) * 100;
+  return {
+    count: n,
+    naCount,
+    failureCount,
+    failureRate,
+    max: sorted[n - 1],
+    min: sorted[0],
+    mean: m,
+    stdDev: s,
+    cpu,
+    cpl,
+    cpk,
+  };
 }
 
 /**
@@ -272,132 +381,32 @@ export function analyzeColumnPair(
   const pA = prepareValues(dataA, maskA);
   const pB = prepareValues(dataB, maskB);
 
-  // 按 computeBins 的 floor/ceil 逻辑计算合并数据域
-  const combinedBinValues = [...pA.binValues, ...pB.binValues];
-  let sharedDataDomain: [number, number];
-  let sharedDomain: [number, number];
-  // 对齐 OPP：常量数据 max×1.1 / min×0.9，分箱 idx 整体 +1
-  let idxOffset = 0;
-  if (combinedBinValues.length === 0) {
-    sharedDataDomain = [-0.5, 0.5];
-    sharedDomain = [-0.5, 0.5];
-  } else {
-    let [lo, hi] = minMax(combinedBinValues);
-    if (lo === hi) {
-      hi *= 1.1;
-      lo *= 0.9;
-      if (hi > lo) {
-        idxOffset = 1;
-      } else {
-        lo = Math.floor(combinedBinValues[0] ?? 0) - 1;
-        hi = lo + 2;
-      }
-    } else {
-      // 与单图一致：按合并样本跨度自适应留白，避免左右出现大面积空白
-      const dataSpan = hi - lo;
-      const pad = cptNiceNum(dataSpan * 0.05) || dataSpan * 0.05;
-      lo -= pad;
-      hi += pad;
-    }
-    if (rangeLo !== null) lo = rangeLo;
-    if (rangeHi !== null) hi = rangeHi;
-    if (!(hi > lo)) {
-      sharedDataDomain = [-0.5, 0.5];
-      sharedDomain = [-0.5, 0.5];
-    } else {
-      sharedDataDomain = [lo, hi];
-      let dlo = lo, dhi = hi;
-      // 对齐 OPP：规格限仅在其显示开启时并入共享绘图域
-      if (displayLimits) {
-        if (effUpper !== null) dhi = Math.max(dhi, effUpper);
-        if (effLower !== null) dlo = Math.min(dlo, effLower);
-      }
-      sharedDomain = [dlo, dhi];
-    }
-  }
+  // 共享域沿用单图的 OPP 规则：自动 floor(min)-1 ~ ceil(max)+1；手动 Range 覆盖且不并入规格限。
+  const combinedValues = [...pA.values, ...pB.values];
+  const sharedFrame = resolveHistogramFrame(
+    combinedValues,
+    effUpper,
+    effLower,
+    binCount,
+    rangeLo,
+    rangeHi,
+    displayLimits,
+  );
 
   const buildOne = (
     column: TestColumn,
-    parsed: { values: number[]; binValues: number[]; naCount: number; valueCount: number },
+    parsed: ParsedValues,
   ): ColumnAnalysis => {
-    const { values, binValues, naCount, valueCount } = parsed;
-    // 统计量仍按各自样本计算
-    const m = mean(values);
-    const s = stdDev(values, m);
-    const n = valueCount;
-    const vN = values.length;
-
-    // 在共享域上做分箱（复用与 computeBins 相同的计数逻辑）
-    let bins: HistogramBin[];
-    const [dlo, dhi] = sharedDomain;
-    if (!(dhi > dlo) || binValues.length === 0) {
-      bins = [{ x0: -0.5, x1: 0.5, count: 0, percent: 0 }];
-    } else {
-      const span = dhi - dlo;
-      const safeCount = typeof binCount === 'number' && Number.isFinite(binCount) && binCount > 0 ? binCount : 75;
-      const binWidth = span / safeCount;
-      // 对齐 OPP：样本按手动 Range（sharedDataDomain，不含并入的规格限）过滤，
-      // sharedDomain 仅用于柱坐标与规格限显示
-      const visible = binValues.filter(
-        (v) => v >= sharedDataDomain[0] && v <= sharedDataDomain[1],
-      );
-      const counts = new Array<number>(safeCount).fill(0);
-      for (const v of visible) {
-        // 对齐 OPP：无 clamp，越界样本丢弃；常量数据整体 +1 bin
-        const idx = Math.floor((v - dlo) / binWidth) + idxOffset;
-        if (idx < 0 || idx >= safeCount) continue;
-        counts[idx] += 1;
-      }
-      let total = 0;
-      for (const c of counts) total += c;
-      bins = [];
-      for (let i = 0; i < safeCount; i += 1) {
-        bins.push({
-          x0: dlo + i * binWidth,
-          x1: dlo + (i + 1) * binWidth,
-          count: counts[i],
-          percent: total > 0 ? (counts[i] / total) * 100 : 0,
-        });
-      }
-    }
-
-    let failureCount = 0;
-    for (const v of values) {
-      if (column.upper !== null && v > column.upper) failureCount += 1;
-      else if (column.lower !== null && v < column.lower) failureCount += 1;
-    }
-    const safe = (fn: (d: number) => number): number | null => {
-      if (s <= 0) return null;
-      const v = fn(s);
-      return Number.isFinite(v) ? v : null;
-    };
-    const cpu = column.upper !== null ? safe((d) => (column.upper! - m) / (3 * d)) : null;
-    const cpl = column.lower !== null ? safe((d) => (m - column.lower!) / (3 * d)) : null;
-    let cpk: number | null = null;
-    if (cpu !== null && cpl !== null) cpk = Math.min(cpu, cpl);
-    else if (cpu !== null) cpk = cpu;
-    else if (cpl !== null) cpk = cpl;
-    if (cpk !== null && cpk < 0) cpk = 0;
-
-    const stat: ColumnStat = {
-      count: n,
-      naCount,
-      failureCount,
-      failureRate: n === 0 ? 0 : (failureCount / n) * 100,
-      ...mmToStat(values, vN),
-      mean: m,
-      stdDev: s,
-      cpu,
-      cpl,
-      cpk,
-    };
+    const { values, naCount } = parsed;
+    const stat = computeColumnStat(column, values, naCount);
+    const { bins, domain } = binHistogram(values, sharedFrame);
     return {
       column,
       values,
       stat,
       bins,
-      domain: sharedDomain,
-      dataDomain: sharedDataDomain,
+      domain,
+      dataDomain: sharedFrame.dataDomain,
       hasLimits: column.upper !== null || column.lower !== null,
     };
   };
@@ -421,46 +430,17 @@ export function analyzeColumn(
   rangeHi: number | null = null,
   displayLimits: boolean = true,
 ): ColumnAnalysis {
-  const { values, binValues, naCount, valueCount } = prepareValues(data, includeMask);
-
-  const n = valueCount; // Data Count：有值行数（SerialNumber 等文本列也正常计数）
-  const vN = values.length;
-  const m = mean(values);
-  const s = stdDev(values, m);
-  const { bins, domain, dataDomain } = computeBins(binValues, column.upper, column.lower, binCount, rangeLo, rangeHi, displayLimits);
-
-  let failureCount = 0;
-  for (const v of values) {
-    if (column.upper !== null && v > column.upper) failureCount += 1;
-    else if (column.lower !== null && v < column.lower) failureCount += 1;
-  }
-
-  const safe = (fn: (d: number) => number): number | null => {
-    if (s <= 0) return null;
-    const v = fn(s);
-    return Number.isFinite(v) ? v : null;
-  };
-  const cpu = column.upper !== null ? safe((d) => (column.upper! - m) / (3 * d)) : null;
-  const cpl = column.lower !== null ? safe((d) => (m - column.lower!) / (3 * d)) : null;
-  let cpk: number | null = null;
-  if (cpu !== null && cpl !== null) cpk = Math.min(cpu, cpl);
-  else if (cpu !== null) cpk = cpu;
-  else if (cpl !== null) cpk = cpl;
-  if (cpk !== null && cpk < 0) cpk = 0;
-
-  const stat: ColumnStat = {
-    count: n,
-    naCount,
-    failureCount,
-    failureRate: n === 0 ? 0 : (failureCount / n) * 100,
-    ...mmToStat(values, vN),
-    mean: m,
-    stdDev: s,
-    cpu,
-    cpl,
-    cpk,
-  };
-
+  const { values, naCount } = prepareValues(data, includeMask);
+  const stat = computeColumnStat(column, values, naCount);
+  const { bins, domain, dataDomain } = computeBins(
+    values,
+    column.upper,
+    column.lower,
+    binCount,
+    rangeLo,
+    rangeHi,
+    displayLimits,
+  );
   return {
     column,
     values,
@@ -504,16 +484,21 @@ export function formatSpecLimit(value: number | null): string {
  * X 轴刻度用 formatTick（整数时省略小数点）。
  */
 export function formatValue(v: number): string {
-  if (!Number.isFinite(v)) return 'N/A';
+  if (Number.isNaN(v)) return 'nan';
+  if (v === Number.POSITIVE_INFINITY) return 'inf';
+  if (v === Number.NEGATIVE_INFINITY) return '-inf';
   return v.toFixed(4);
 }
 
 /**
- * 指数（Cpu/Cpl/Cpk）格式化，对齐 OPP：4 位小数（%.4f），
- * 无规格限或 σ=0 无法计算时显示 N/A。
+ * 指数（Cpu/Cpl/Cpk）格式化，对齐 OPP：4 位小数（%.4f）；
+ * 无规格限/无法计算（OPP 哨兵值 -1）或结果 <= -1 时显示 N/A。
  */
 export function formatIndex(v: number | null): string {
-  if (v === null || !Number.isFinite(v)) return 'N/A';
+  if (v === null || v <= -1) return 'N/A';
+  if (Number.isNaN(v)) return 'nan';
+  if (v === Number.POSITIVE_INFINITY) return 'inf';
+  if (v === Number.NEGATIVE_INFINITY) return '-inf';
   return v.toFixed(4);
 }
 
@@ -527,15 +512,26 @@ export function formatTick(v: number): string {
   return v.toFixed(4);
 }
 
-/**
- * 累积分布函数（CDF）数据：样本升序排序，每点累积占比（0~100%）。
- * 对齐 OPP generateCDFVectorWithCDF:AndXValues:（排序 + 累积计数）。
- */
-export function computeCdf(values: number[]): Array<{ x: number; y: number }> {
+/** 对齐 OPP numbersForPlot 的 CDF 数据序列（Y 为 0~1 累计概率）。 */
+export function computeCdfSeries(
+  values: number[],
+  type: 'cdf' | 'ccdf' | 'folded' = 'cdf',
+): Array<{ x: number; y: number }> {
   if (values.length === 0) return [];
   const sorted = values.toSorted((a, b) => a - b);
   const n = sorted.length;
-  return sorted.map((v, i) => ({ x: v, y: ((i + 1) / n) * 100 }));
+  const ys = sorted.map((_, i) => i / n);
+  if (type === 'ccdf') {
+    // OPP cdfDataReverse：X 升序，Y 为反向的 i/n 序列。
+    return sorted.map((x, i) => ({ x, y: ys[n - 1 - i] }));
+  }
+  if (type === 'folded') {
+    const half = Math.floor(n / 2);
+    const reversed = ys.toReversed();
+    const folded = [...ys.slice(0, half), ...reversed.slice(half, half + half)];
+    return sorted.slice(0, folded.length).map((x, i) => ({ x, y: folded[i] }));
+  }
+  return sorted.map((x, i) => ({ x, y: ys[i] }));
 }
 
 /** 人类可读的测试项简称（去除冗余前缀，用于列表展示）。 */
@@ -545,7 +541,9 @@ export function shortName(name: string): string {
 
 /**
  * Pearson 相关系数 + 线性回归（对齐 OPP generatePearsonCorrelationCoefficient）：
- * X/Y 逐行配对，跳过任一侧 NA；返回 r（相关系数）、slope（斜率）、intercept（截距）与配对 n。
+ * - 均值/样本标准差按行序计算，平方和按 float32 累加；
+ * - r = (Σ(dx·dy) / n) / (sample stdX × sample stdY)（OPP 原始公式）；
+ * - 回归斜率/截距按原始和式 (nΣxy-ΣxΣy)/(nΣx²-(Σx)²)、(Σy-slope·Σx)/n。
  */
 export function pearsonCorrelation(
   xs: number[],
@@ -560,34 +558,51 @@ export function pearsonCorrelation(
   }
   const n = pairs.length;
   if (n < 2) return { r: null, slope: 0, intercept: 0, n };
-  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  let sumX = 0;
+  let sumY = 0;
   for (const [x, y] of pairs) {
-    sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    sumX += x;
+    sumY += y;
   }
-  const meanX = sx / n;
-  const meanY = sy / n;
-  const ssxx = sxx - (sx * sx) / n;
-  const ssyy = syy - (sy * sy) / n;
-  const ssxy = sxy - (sx * sy) / n;
-  let slope = 0;
-  if (ssxx !== 0) slope = ssxy / ssxx;
-  const intercept = meanY - slope * meanX;
-  let r: number | null = null;
-  if (ssxx !== 0 && ssyy !== 0) {
-    const val = ssxy / Math.sqrt(ssxx * ssyy);
-    r = Number.isFinite(val) ? val : null;
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let varX = 0;
+  let varY = 0;
+  for (const [x, y] of pairs) {
+    const dx = x - meanX;
+    const dy = y - meanY;
+    varX = Math.fround(dx * dx + varX);
+    varY = Math.fround(dy * dy + varY);
   }
-  return { r, slope, intercept, n };
+  const stdX = Math.sqrt(varX / (n - 1));
+  const stdY = Math.sqrt(varY / (n - 1));
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  let centered = 0;
+  for (const [x, y] of pairs) {
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+    centered += (x - meanX) * (y - meanY);
+  }
+  const denom = sxx * n - sx * sx;
+  const slope = denom === 0 ? Number.NaN : (sxy * n - sx * sy) / denom;
+  const intercept = (sy - slope * sx) / n;
+  const rVal = stdX * stdY === 0 ? Number.NaN : (centered / n) / (stdX * stdY);
+  return { r: Number.isFinite(rVal) ? rVal : null, slope, intercept, n };
 }
 
-/** 相关散点数据：values/nonEmpty 按行对齐，includeMask 用于状态过滤。 */
+/** 相关散点数据：values/rawPresent 按行对齐，includeMask 用于状态过滤。 */
 export interface CorrelationPair {
   xName: string;
   yName: string;
   valuesX: Float64Array;
   valuesY: Float64Array;
-  nonEmptyX: Uint8Array;
-  nonEmptyY: Uint8Array;
+  rawPresentX: Uint8Array;
+  rawPresentY: Uint8Array;
   includeMask: Uint8Array | null;
   xUpper: number | null;
   xLower: number | null;
@@ -595,20 +610,23 @@ export interface CorrelationPair {
   yLower: number | null;
 }
 
-/** 取出可用于回归/散点的 (x, y) 配对样本：跳过状态过滤、NA 与非数值。 */
+/**
+ * 取出可用于回归/散点的 (x, y) 配对样本：对齐 OPP GroupDataItem，
+ * 仅跳过状态过滤与原始空单元格；非空单元格的 "NA" 在 OPP 中按 doubleValue=0 参与。
+ */
 export function correlationPoints(pair: CorrelationPair): { xs: number[]; ys: number[] } {
   const n = Math.min(pair.valuesX.length, pair.valuesY.length);
   const xs: number[] = [];
   const ys: number[] = [];
   for (let i = 0; i < n; i += 1) {
     if (pair.includeMask !== null && pair.includeMask[i] === 0) continue;
-    if (pair.nonEmptyX[i] === 0 || pair.nonEmptyY[i] === 0) continue;
-    const x = pair.valuesX[i];
-    const y = pair.valuesY[i];
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      xs.push(x);
-      ys.push(y);
-    }
+    if (pair.rawPresentX[i] === 0 || pair.rawPresentY[i] === 0) continue;
+    const xRaw = pair.valuesX[i];
+    const yRaw = pair.valuesY[i];
+    const x = Number.isFinite(xRaw) ? xRaw : 0;
+    const y = Number.isFinite(yRaw) ? yRaw : 0;
+    xs.push(x);
+    ys.push(y);
   }
   return { xs, ys };
 }
@@ -694,7 +712,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showLimits: true,
   showCounts: true,
   showPercentage: false,
-  showOutlines: false,
+  showOutlines: true,
   binCount: 75,
   yUpper: null,
   upperLimit: null,

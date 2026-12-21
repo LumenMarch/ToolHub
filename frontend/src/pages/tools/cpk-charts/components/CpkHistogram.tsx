@@ -6,6 +6,7 @@ import {
   type ColumnAnalysis,
   formatHistogramTopLabel,
   formatTick,
+  histogramAutoYMax,
 } from '../lib/stats';
 import StatsLabels from './StatsLabels';
 import {
@@ -74,17 +75,14 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
     yMax = s.yUpper;
     yStep = yMax / 5;
   } else {
-    // 对齐 OPP：上限 = 最大柱计数 + floor(maxCount × 0.1)，主刻度取 nice 步长
-    yMax = maxCount + Math.floor(maxCount * 0.1);
+    // 对齐 OPP：maxCount < 5 先 +1，再取 value + floor(value × 0.1)；主刻度步长 nice(value/4)
+    yMax = histogramAutoYMax(bins);
     yStep = cptNiceNum(yMax / 4);
   }
   if (!(yStep > 0)) yStep = 1;
   if (!(yMax > 0)) yMax = 1;
-  const yTicks = yTicksFor(yMax, yStep);
-  // 最高刻度可能略高于 yMax（例如 yMax=130549、步长=50000 → 150000）；
-  // 若直接按旧 yMax 缩放，最高刻度/网格线会画到绘图区上方。把 yMax 对齐到最高刻度。
-  const topTick = yTicks[yTicks.length - 1];
-  if (topTick !== undefined && topTick > yMax) yMax = topTick;
+  // CorePlot 自动刻度只显示落在 range 内的刻度，不改变 Y 上限本身
+  const yTicks = yTicksFor(yMax, yStep).filter((t) => t <= yMax + 1e-9);
   // 对齐 OPP：Count 模式 minorTicksPerInterval=4，Percent=3
   const yMinorFracs = s.showPercentage ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.8];
   const barY = (val: number): number => PLOT_BOTTOM - (val / yMax) * PLOT_H;

@@ -2,7 +2,7 @@
 // 三类图各自显示独立设置行，底部公共 Legend 设置；控件位置遵循前端布局
 import React from 'react';
 import { Input } from '@/components/ui/input';
-import { type ChartSettings, type ColumnAnalysis } from '../lib/stats';
+import { histogramAutoYMax, type ChartSettings, type ColumnAnalysis } from '../lib/stats';
 
 const NumInput: React.FC<{ label: string; manual: number | null; auto: number | null; onManual: (v: number | null) => void }> = ({ label, manual, auto, onManual }) => {
   const [draft, setDraft] = React.useState<string>(() => (manual !== null ? String(manual) : auto !== null ? String(auto) : ''));
@@ -59,6 +59,13 @@ const ItemSettingsPanel: React.FC<ItemSettingsPanelProps> = ({ view, settings, o
     </label>
   );
 
+  const autoYUpper =
+    activeCol === null
+      ? null
+      : settings.showPercentage
+        ? 100
+        : histogramAutoYMax(activeCol.bins);
+
   const excludeLimitFailCheck = (
     <label
       className="flex cursor-pointer items-center gap-1.5 text-xs"
@@ -90,8 +97,8 @@ const ItemSettingsPanel: React.FC<ItemSettingsPanelProps> = ({ view, settings, o
           <div className="flex flex-wrap items-center gap-4">
             <NumInput label="Upper Limit" manual={settings.upperLimit} auto={activeCol ? activeCol.column.upper : null} onManual={(v) => onUpdate('upperLimit', v)} />
             <NumInput label="Lower Limit" manual={settings.lowerLimit} auto={activeCol ? activeCol.column.lower : null} onManual={(v) => onUpdate('lowerLimit', v)} />
-            {/* 对齐 OPP theYUpperTextBox：手动 Y 轴上限（无自动占位） */}
-            <NumInput label="Y-Upper" manual={settings.yUpper} auto={null} onManual={(v) => onUpdate('yUpper', v)} />
+            {/* 对齐 OPP theYUpperTextBox：自动显示当前 Y 轴上限（Count/Percent 模式） */}
+            <NumInput label="Y-Upper" manual={settings.yUpper} auto={autoYUpper} onManual={(v) => onUpdate('yUpper', v)} />
           </div>
         </>
       )}
