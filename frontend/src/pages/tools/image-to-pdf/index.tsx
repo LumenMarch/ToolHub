@@ -9,11 +9,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { PDFDocument } from 'pdf-lib'
-import type { PDFImage } from 'pdf-lib'
 
+import api from '@/api/axios'
 import FileDropZone from '@/components/FileDropZone'
-import { LoadingSignal } from '@/components/LoadingSignal'
+import LoadingOverlay from '@/components/LoadingOverlay'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -30,14 +29,14 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { animateRowRemoval, useFlipList } from '@/hooks/useFlipList'
+import { useTusUpload } from '@/hooks/useTusUpload'
 
 /*
- * 图片转 PDF — 纯前端实现:
- * - jpg / jpeg 直通 embedJpg(零解码零重编码,画质无损)
- * - png 直通 embedPng(palette 索引色 PNG 会抛错 → 回退 canvas 转 PNG)
- * - webp 等其余格式:createImageBitmap 解码 → canvas → 导出 PNG 再嵌入
+ * 图片转 PDF — 后端合成:
+ * - 图片按列表顺序上传到服务器，由后端 PyMuPDF + Pillow 合成 PDF
  * - 每张图片一个页面,A4 按图片宽高比自动选竖版/横版,图片 contain 居中
- * - 图片仅在本机浏览器内处理,不上传服务器
+ * - 任务异步执行，前端轮询进度并显示处理动画
+ * - 任务产物与上传缓存按服务端 TTL 清理
  */
 
 interface ImageItem {
@@ -54,26 +53,44 @@ interface ReadyState {
   failures: string[]
 }
 
+interface ConvertJob {
+  job_id: string
+  status: 'running' | 'done' | 'failed'
+  phase: string
+  done: number
+  total: number
+  current: string
+  page_count: number
+  size: number
+  failures: string[]
+  download_name: string
+  message?: string
+}
+
+interface ConvertProgress {
+  stage: 'uploading' | 'submitting' | 'processing' | 'downloading'
+  done: number
+  total: number
+  percent: number
+  name: string
+}
+
 type Phase = 'upload' | 'processing' | 'ready'
 
-/** canvas 单边尺寸上限(Chrome/Safari 通用安全值) */
-const MAX_CANVAS_DIMENSION = 16384
-/** 图片数量上限,避免内存失控 */
-const MAX_IMAGES = 20
-/** 新增行的入场交错：间隔与总延迟上限（一次最多 20 张，不按 index 线性铺开） */
+/** 单张图片边长上限,与后端限制保持一致 */
+const MAX_IMAGE_DIMENSION = 16384
+/** 新增行的入场交错：间隔与总延迟上限（不按 index 线性铺开） */
 const ROW_STAGGER_MS = 30
 const ROW_STAGGER_CAP_MS = 180
-const A4_PORTRAIT: [number, number] = [595.28, 841.89]
-const A4_LANDSCAPE: [number, number] = [841.89, 595.28]
-const PAGE_MARGIN = 32
 
 const MERGE_RULES = [
   '每张图片一个页面,按列表顺序合并',
   '可拖入图片或文件夹(含子目录),文件夹按路径排序后合并',
   '页面自动选择 A4 竖版 / 横版,图片等比居中适配',
-  'jpg / png 无损直通嵌入,其余格式经 canvas 转 PNG',
+  '支持 jpg / png / webp / bmp / gif 等常见图片格式',
   '同名同大小文件视为重复,自动去重',
-  `单张图片边长上限 ${MAX_CANVAS_DIMENSION}px,超出将提示失败`,
+  '图片会上传到服务器处理后端合成,任务产物保留 2 小时',
+  `单张图片边长上限 ${MAX_IMAGE_DIMENSION}px,超出将提示失败`,
 ]
 
 const isImageFile = (file: File): boolean =>
@@ -86,15 +103,6 @@ const formatBytes = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-}
-
-const formatTimestamp = (): string => {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return (
-    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
-    `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
-  )
 }
 
 /** 生成 160px 宽的 JPEG 缩略图 data URL;任何失败(超大图/解码失败)返回 null。 */
@@ -119,81 +127,27 @@ const generateThumb = async (file: File): Promise<string | null> => {
   }
 }
 
-/**
- * canvas 路线:解码 → 铺白底 → 导出 PNG → 嵌入。
- * 超出 canvas 边长上限时抛出带文件名上下文的明确错误。
- */
-const embedViaCanvas = async (
-  doc: PDFDocument,
-  file: File,
-): Promise<PDFImage> => {
-  const bitmap = await createImageBitmap(file)
-  try {
-    const maxSide = Math.max(bitmap.width, bitmap.height)
-    if (
-      bitmap.width > MAX_CANVAS_DIMENSION ||
-      bitmap.height > MAX_CANVAS_DIMENSION
-    ) {
-      throw new Error(
-        `图片边长 ${maxSide}px 超过 canvas 上限 ${MAX_CANVAS_DIMENSION}px,无法转换`,
-      )
-    }
-    const canvas = document.createElement('canvas')
-    canvas.width = bitmap.width
-    canvas.height = bitmap.height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('无法创建绘图上下文')
-    // 透明图片导出 PNG 保留 alpha,pdf-lib 会生成 SMask;铺白底防 JPEG 类黑底问题。
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(bitmap, 0, 0)
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/png'),
-    )
-    if (!blob) throw new Error('canvas 编码 PNG 失败')
-    return await doc.embedPng(await blob.arrayBuffer())
-  } finally {
-    bitmap.close()
+const apiDetail = (err: unknown): string | null => {
+  if (typeof err !== 'object' || err === null || !('response' in err)) return null
+  const response = err.response
+  if (typeof response !== 'object' || response === null || !('data' in response)) {
+    return null
   }
+  const data = response.data
+  if (typeof data !== 'object' || data === null || !('detail' in data)) return null
+  return typeof data.detail === 'string' ? data.detail : null
 }
 
-/** 嵌入一张图片并追加一个 A4 页面(横/竖按图片宽高比自动选择),返回是否成功。 */
-const appendImagePage = async (
-  doc: PDFDocument,
-  file: File,
-): Promise<boolean> => {
-  const type = file.type.toLowerCase()
-  let image: PDFImage
-  if (type === 'image/jpeg' || type === 'image/jpg') {
-    image = await doc.embedJpg(await file.arrayBuffer())
-  } else if (type === 'image/png') {
-    try {
-      image = await doc.embedPng(await file.arrayBuffer())
-    } catch {
-      // palette 索引色 PNG 等 pdf-lib 不支持的子类型 → canvas 兜底
-      image = await embedViaCanvas(doc, file)
-    }
-  } else {
-    image = await embedViaCanvas(doc, file)
-  }
+const wait = (ms: number): Promise<void> => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  window.setTimeout(resolve, ms)
+  return promise
+}
 
-  const { width, height } = image
-  const portrait = height >= width
-  const [pageW, pageH] = portrait ? A4_PORTRAIT : A4_LANDSCAPE
-  const scale = Math.min(
-    (pageW - 2 * PAGE_MARGIN) / width,
-    (pageH - 2 * PAGE_MARGIN) / height,
-  )
-  const drawW = width * scale
-  const drawH = height * scale
-  const page = doc.addPage([pageW, pageH])
-  page.drawImage(image, {
-    x: (pageW - drawW) / 2,
-    y: (pageH - drawH) / 2,
-    width: drawW,
-    height: drawH,
-  })
-  return true
+const errorMessage = (err: unknown): string => {
+  const detail = apiDetail(err)
+  if (detail) return detail
+  return err instanceof Error ? err.message : String(err)
 }
 
 const Metric: React.FC<{ label: string; value: string | number }> = ({
@@ -207,31 +161,33 @@ const Metric: React.FC<{ label: string; value: string | number }> = ({
 )
 
 const ImageToPdf: React.FC = () => {
+  const upload = useTusUpload()
+  const abortUpload = upload.abort
   const [phase, setPhase] = useState<Phase>('upload')
   const [items, setItems] = useState<ImageItem[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [progress, setProgress] = useState<{
-    done: number
-    total: number
-    name: string
-  } | null>(null)
+  const [progress, setProgress] = useState<ConvertProgress | null>(null)
   const [ready, setReady] = useState<ReadyState | null>(null)
   const urlRef = useRef<string | null>(null)
   // 事件处理器同步读取的镜像:避免闭包捕获过期 items 导致追加丢失/覆盖。
   const itemsRef = useRef<ImageItem[]>([])
+  // 每次转换的唯一令牌：重置/卸载后让仍在运行的异步步骤静默退出。
+  const runTokenRef = useRef(0)
   const directoryInputRef = useRef<HTMLInputElement>(null)
   // 列表重排补间 + 移除淡出（见 hooks/useFlipList）
   const listRef = useFlipList<HTMLUListElement>()
   // 淡出中的行 key：挡住淡出期间的重复点击，避免同一行被删两次
   const removingRef = useRef(new Set<string>())
 
-  // 组件卸载时释放下载 object URL。
+  // 组件卸载时中止上传并释放下载 object URL。
   useEffect(() => {
     return () => {
+      runTokenRef.current += 1
+      abortUpload()
       if (urlRef.current) URL.revokeObjectURL(urlRef.current)
     }
-  }, [])
+  }, [abortUpload])
 
   /** 统一的状态更新入口:updater 是纯函数(只读 ref 计算 next),ref 写入发生在函数体而非 updater 回调内。 */
   const updateItems = (updater: (prev: ImageItem[]) => ImageItem[]) => {
@@ -245,28 +201,19 @@ const ImageToPdf: React.FC = () => {
     const rejected = files.length - images.length
     const prev = itemsRef.current
     const existing = new Set(prev.map((item) => itemKey(item.file)))
-    const fresh = images.filter((file) => !existing.has(itemKey(file)))
-    const duplicateCount = images.length - fresh.length
-    const room = Math.max(0, MAX_IMAGES - prev.length)
-    const added = fresh.slice(0, room)
-    const overflow = fresh.length - added.length
-    const ignored = rejected + duplicateCount + overflow
+    const added = images.filter((file) => !existing.has(itemKey(file)))
+    const duplicateCount = images.length - added.length
+    const ignored = rejected + duplicateCount
 
     if (added.length === 0) {
       if (ignored > 0) {
-        setNotice(
-          `已忽略 ${ignored} 个文件(重复、非图片或超出 ${MAX_IMAGES} 张上限)`,
-        )
+        setNotice(`已忽略 ${ignored} 个文件(重复或非图片)`)
       }
       return
     }
 
     setError(null)
-    setNotice(
-      ignored > 0
-        ? `已忽略 ${ignored} 个文件(重复、非图片或超出 ${MAX_IMAGES} 张上限)`
-        : null,
-    )
+    setNotice(ignored > 0 ? `已忽略 ${ignored} 个文件(重复或非图片)` : null)
     updateItems((p) => [...p, ...added.map((file) => ({ file, thumb: null }))])
     for (const file of added) {
       void generateThumb(file).then((thumb) => {
@@ -328,11 +275,15 @@ const ImageToPdf: React.FC = () => {
   }
 
   const handleReset = () => {
+    runTokenRef.current += 1
+    upload.abort()
+    upload.reset()
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current)
       urlRef.current = null
     }
     setReady(null)
+    setProgress(null)
     removingRef.current.clear()
     updateItems(() => [])
     setError(null)
@@ -342,50 +293,156 @@ const ImageToPdf: React.FC = () => {
 
   const handleConvert = async () => {
     if (items.length === 0 || phase === 'processing') return
+    const token = ++runTokenRef.current
+    upload.reset()
     setPhase('processing')
     setError(null)
+    setNotice(null)
     setReady(null)
+    setProgress({
+      stage: 'uploading',
+      done: 0,
+      total: items.length,
+      percent: 0,
+      name: items[0].file.name,
+    })
 
-    const doc = await PDFDocument.create()
-    const failures: string[] = []
-    let pageCount = 0
     try {
-      for (let i = 0; i < items.length; i++) {
+      const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0)
+      setProgress({
+        stage: 'submitting',
+        done: 0,
+        total: items.length,
+        percent: 0,
+        name: '',
+      })
+      const created = await api.post<{ job_id: string }>(
+        '/tools/image-to-pdf/jobs',
+      )
+      const jobId = created.data.job_id
+      let uploadedBytes = 0
+
+      for (let i = 0; i < items.length; i += 1) {
+        if (runTokenRef.current !== token) return
         const item = items[i]
-        setProgress({ done: i, total: items.length, name: item.file.name })
-        try {
-          if (await appendImagePage(doc, item.file)) pageCount += 1
-        } catch (err) {
-          failures.push(
-            `${item.file.name}: ${err instanceof Error ? err.message : String(err)}`,
-          )
+        const percent =
+          totalBytes > 0 ? (uploadedBytes / totalBytes) * 100 : 0
+        setProgress({
+          stage: 'uploading',
+          done: i,
+          total: items.length,
+          percent,
+          name: item.file.name,
+        })
+        const uploadId = await upload.upload({
+          file: item.file,
+          metadata: { filename: item.file.name },
+          onProgress: (sent) => {
+            if (runTokenRef.current !== token) return
+            const nextPercent =
+              totalBytes > 0
+                ? Math.min(100, ((uploadedBytes + sent) / totalBytes) * 100)
+                : 0
+            setProgress({
+              stage: 'uploading',
+              done: i,
+              total: items.length,
+              percent: nextPercent,
+              name: item.file.name,
+            })
+          },
+        })
+        if (runTokenRef.current !== token) return
+        setProgress({
+          stage: 'uploading',
+          done: i,
+          total: items.length,
+          percent: totalBytes > 0 ? (uploadedBytes / totalBytes) * 100 : 0,
+          name: item.file.name,
+        })
+        await api.post<ConvertJob>(
+          `/tools/image-to-pdf/jobs/${jobId}/images`,
+          { upload_id: uploadId },
+        )
+        uploadedBytes += item.file.size
+        setProgress({
+          stage: 'uploading',
+          done: i + 1,
+          total: items.length,
+          percent:
+            totalBytes > 0
+              ? Math.min(100, (uploadedBytes / totalBytes) * 100)
+              : 100,
+          name: item.file.name,
+        })
+      }
+
+      if (runTokenRef.current !== token) return
+      setProgress({
+        stage: 'submitting',
+        done: items.length,
+        total: items.length,
+        percent: 100,
+        name: '',
+      })
+      await api.post<ConvertJob>(`/tools/image-to-pdf/jobs/${jobId}/start`)
+
+      let job: ConvertJob | null = null
+      for (;;) {
+        if (runTokenRef.current !== token) return
+        const response = await api.get<ConvertJob>(
+          `/tools/image-to-pdf/jobs/${jobId}`,
+        )
+        const next = response.data
+        if (next.status === 'failed') {
+          throw new Error(next.message || '生成 PDF 失败')
         }
+        if (next.status === 'done') {
+          job = next
+          break
+        }
+        setProgress({
+          stage: 'processing',
+          done: next.done,
+          total: next.total || items.length,
+          percent:
+            next.total > 0
+              ? Math.min(100, (next.done / next.total) * 100)
+              : 0,
+          name: next.current,
+        })
+        await wait(400)
       }
 
-      if (pageCount === 0) {
-        setError('所有图片均处理失败,未生成 PDF')
-        setPhase('upload')
-        return
-      }
-
-      const pdfBytes = await doc.save()
-      const blob = new Blob([pdfBytes.slice()], { type: 'application/pdf' })
-      const url = URL.createObjectURL(blob)
+      setProgress({
+        stage: 'downloading',
+        done: items.length,
+        total: items.length,
+        percent: 100,
+        name: job.download_name,
+      })
+      const fileResponse = await api.get<Blob>(
+        `/tools/image-to-pdf/jobs/${jobId}/file`,
+        { responseType: 'blob' },
+      )
+      if (runTokenRef.current !== token) return
+      const url = URL.createObjectURL(fileResponse.data)
       if (urlRef.current) URL.revokeObjectURL(urlRef.current)
       urlRef.current = url
       setReady({
         url,
-        name: `图片转PDF-${formatTimestamp()}.pdf`,
-        pageCount,
-        size: blob.size,
-        failures,
+        name: job.download_name,
+        pageCount: job.page_count,
+        size: job.size || fileResponse.data.size,
+        failures: job.failures ?? [],
       })
       setPhase('ready')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成 PDF 失败')
+      if (runTokenRef.current !== token) return
+      setError(errorMessage(err) || '生成 PDF 失败')
       setPhase('upload')
     } finally {
-      setProgress(null)
+      if (runTokenRef.current === token) setProgress(null)
     }
   }
 
@@ -394,9 +451,37 @@ const ImageToPdf: React.FC = () => {
     /^image\/jpe?g$/i.test(item.file.type),
   ).length
 
+  const progressDetail = (() => {
+    if (!progress) return '准备中'
+    if (progress.stage === 'uploading') {
+      const action =
+        upload.status === 'hashing'
+          ? '正在校验'
+          : upload.status === 'cache-checking'
+            ? '正在检查缓存'
+            : '正在上传'
+      return `${action} ${Math.min(progress.done + 1, progress.total)}/${progress.total} · ${progress.name}`
+    }
+    if (progress.stage === 'submitting') return '正在创建后端任务…'
+    if (progress.stage === 'processing') {
+      return `后端处理中 ${Math.min(progress.done, progress.total)}/${progress.total}${progress.name ? ` · ${progress.name}` : ''}`
+    }
+    return '正在获取生成的 PDF…'
+  })()
+
+  const overlayProgress =
+    phase !== 'processing'
+      ? null
+      : !progress
+        ? null
+        : progress.stage === 'uploading' &&
+            (upload.status === 'hashing' || upload.status === 'cache-checking')
+          ? null
+          : Math.max(0, Math.min(1, progress.percent / 100))
+
   return (
     <div className="flex flex-col gap-6">
-      {phase === 'upload' ? (
+      {phase !== 'ready' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
@@ -404,7 +489,7 @@ const ImageToPdf: React.FC = () => {
               <CardDescription>
                 {items.length > 0
                   ? `${items.length} 个文件 · ${formatBytes(totalBytes)}`
-                  : `最多 ${MAX_IMAGES} 张，支持 jpg / png / webp。`}
+                  : '支持 jpg / png / webp 等常见图片格式。'}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -553,7 +638,7 @@ const ImageToPdf: React.FC = () => {
             <CardHeader>
               <CardTitle>合并规则</CardTitle>
               <CardDescription>
-                图片仅在本机浏览器内处理，不会上传服务器。
+                图片会上传到服务器处理，任务产物保留 2 小时。
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -569,26 +654,12 @@ const ImageToPdf: React.FC = () => {
         </div>
       ) : null}
 
-      {phase === 'processing' ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>正在合并 PDF</CardTitle>
-            <CardDescription>
-              {progress
-                ? `${progress.done + 1} / ${progress.total}`
-                : '准备中'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex min-h-72 items-center">
-            <LoadingSignal
-              ariaLabel="生成 PDF 中"
-              meta="ImageToPDF / Embed"
-              label="图片转 PDF · 生成中"
-              detail={progress ? `正在嵌入 ${progress.name}` : '等待处理'}
-            />
-          </CardContent>
-        </Card>
-      ) : null}
+      <LoadingOverlay
+        loading={phase === 'processing'}
+        progress={overlayProgress}
+        message="正在生成 PDF"
+        detail={progressDetail}
+      />
 
       {phase === 'ready' && ready ? (
         <>

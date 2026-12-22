@@ -14,6 +14,7 @@ from app.api.endpoints import (
     box_plot,
     cpk_charts,
     format_convert,
+    image_to_pdf,
     llm,
     notifications,
     qrcode_tools,
@@ -61,6 +62,11 @@ api_router.include_router(
     format_convert.router,
     prefix="/tools/format-convert",
     tags=["format_convert"],
+)
+api_router.include_router(
+    image_to_pdf.router,
+    prefix="/tools/image-to-pdf",
+    tags=["image_to_pdf"],
 )
 api_router.include_router(box_plot.router, prefix="/tools/box-plot", tags=["box_plot"])
 api_router.include_router(tt_time.router, prefix="/tools/tt-time", tags=["tt_time"])
