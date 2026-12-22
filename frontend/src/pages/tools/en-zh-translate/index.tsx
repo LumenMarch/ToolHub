@@ -128,8 +128,13 @@ const EnZhTranslateTool: React.FC = () => {
       translateTimerRef.current = null
       void runTranslate(text)
     }, 500)
-    return clearTranslateTimer
-  }, [mode, input, runTranslate, clearTranslateTimer])
+    return () => {
+      if (translateTimerRef.current !== null) {
+        window.clearTimeout(translateTimerRef.current)
+        translateTimerRef.current = null
+      }
+    }
+  }, [mode, input, runTranslate])
 
   const handleTranslate = () => {
     clearTranslateTimer()

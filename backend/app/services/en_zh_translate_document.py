@@ -734,6 +734,12 @@ def create_document_job(
     suffix = Path(source_name).suffix.lower()
     if suffix not in ALLOWED_DOCUMENT_SUFFIXES:
         raise DocumentImportError("仅支持导入 PDF、DOC、DOCX 文件")
+    # 使用常量后缀构造任务输入路径，避免用户可控文件名参与路径表达式。
+    safe_suffix = {
+        ".pdf": ".pdf",
+        ".docx": ".docx",
+        ".doc": ".doc",
+    }[suffix]
     if source_path.stat().st_size > MAX_DOCUMENT_BYTES:
         raise DocumentImportError(
             f"文件超过 {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB 上限"
@@ -750,7 +756,7 @@ def create_document_job(
     job_dir = _jobs_root() / job_id
     try:
         job_dir.mkdir(parents=True)
-        input_path = job_dir / f"input{suffix}"
+        input_path = job_dir / f"input{safe_suffix}"
         shutil.copyfile(source_path, input_path)
         stem = safe_download_stem(source_name)
         status: dict[str, Any] = {
