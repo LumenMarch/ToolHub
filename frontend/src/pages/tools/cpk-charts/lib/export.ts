@@ -244,8 +244,10 @@ export function renderTimeSeriesSvg(analysis: ColumnAnalysis, settings: ChartSet
     if (analysis.values.length === 0) return [0, 1];
     let lo = Math.min(...analysis.values);
     let hi = Math.max(...analysis.values);
-    if (analysis.column.lower !== null) lo = Math.min(lo, analysis.column.lower);
-    if (analysis.column.upper !== null) hi = Math.max(hi, analysis.column.upper);
+    if (s.showLimits) {
+      if (analysis.column.lower !== null) lo = Math.min(lo, analysis.column.lower);
+      if (analysis.column.upper !== null) hi = Math.max(hi, analysis.column.upper);
+    }
     if (s.upperRange !== null) hi = s.upperRange;
     if (s.lowerRange !== null) lo = s.lowerRange;
     if (!(hi > lo)) return [lo - 1, hi + 1];
