@@ -192,8 +192,12 @@ function resolveHistogramFrame(
   let lo = customRange ? (rangeLo ?? autoLo) : autoLo;
   let hi = customRange ? (rangeHi ?? autoHi) : autoHi;
   if (!customRange && displayLimits) {
-    if (lower !== null && lower < lo) lo = lower;
-    if (upper !== null && upper > hi) hi = upper;
+    // 远侧规格限会把数据挤成一根柱；只并入距离数据范围不超过一个数据跨度的规格限
+    const span = Math.max(rawHi - rawLo, 1);
+    const nearLo = rawLo - span;
+    const nearHi = rawHi + span;
+    if (lower !== null && lower >= nearLo && lower <= nearHi && lower < lo) lo = lower;
+    if (upper !== null && upper >= nearLo && upper <= nearHi && upper > hi) hi = upper;
   }
   if (!(hi > lo)) return emptyFrame();
   // 对齐 OPP histogramBinsGenerateWithReturnSet: + updateHistogramRange：
@@ -697,13 +701,13 @@ export interface ChartSettings {
 
 /**
  * 规格限是否并入 X 轴绘图域。
- * 勾选“去除更新limits后不良数据”后只用过滤后的样本定域，避免远侧规格限
- * 把集中在窄区间内的柱子挤到坐标轴一端。
+ * 仅由 Show Limits 控制；过滤开关只过滤超限样本，不再改变坐标轴范围。
+ * 远侧规格限会在 resolveHistogramFrame 中被排除，避免把柱子挤到坐标轴一端。
  */
 export function mergeLimitsIntoDomain(
   settings: Pick<ChartSettings, 'showLimits' | 'excludeLimitFail'>,
 ): boolean {
-  return settings.showLimits && !settings.excludeLimitFail;
+  return settings.showLimits;
 }
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {

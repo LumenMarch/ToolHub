@@ -1,5 +1,5 @@
-// 累加模式：同一测试项在不同 Upper/Lower Limit 下的 CPK 对比。
-// 打开后填 limits 点「添加」，在原图下方追加对应规格限的图；每条都可删除。
+// 规格对比：同一测试项在不同 Upper/Lower Limit 下的 CPK 对比。
+// 打开后填 limits 点「添加」，在原图下方展示对应规格限的对比图；每个测试项只保留一张。
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 
@@ -19,7 +19,6 @@ import CdfChart from './CdfChart';
 import TimeSeriesChart from './TimeSeriesChart';
 import type { ChartView } from './ChartWorkspace';
 
-const MAX_ENTRIES = 20;
 const NO_ENTRIES: AccumulatedLimit[] = [];
 
 interface AccumulateLimitsProps {
@@ -28,7 +27,7 @@ interface AccumulateLimitsProps {
   view: Exclude<ChartView, 'correlation'>;
   settings: ChartSettings;
   excludeFail: boolean;
-  /** 打开累加模式时预填的规格限（当前列的生效值） */
+  /** 打开规格对比时预填的规格限（当前列的生效值） */
   defaultUpper: number | null;
   defaultLower: number | null;
 }
@@ -59,9 +58,9 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
   const [enabled, setEnabled] = useState(false);
   const [draftUpper, setDraftUpper] = useState('');
   const [draftLower, setDraftLower] = useState('');
-  // 累加组合放在 store：导出报告也要读同一份数据
+  // 规格对比组合放在 store：导出报告也要读同一份数据
   const accumulatedLimits = useOppStore((s) => s.accumulatedLimits);
-  const addAccumulatedLimit = useOppStore((s) => s.addAccumulatedLimit);
+  const setAccumulatedLimit = useOppStore((s) => s.setAccumulatedLimit);
   const removeAccumulatedLimit = useOppStore((s) => s.removeAccumulatedLimit);
   const clearAccumulatedLimits = useOppStore((s) => s.clearAccumulatedLimits);
   // 一并记录数据所属的 key：切换数据集/测试项的首帧不会拿旧列算出错的图
@@ -69,7 +68,16 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
 
   const key = dataset ? accumulatedKey(dataset.uploadId, selectedName) : '';
   const entries = useMemo(() => accumulatedLimits[key] ?? NO_ENTRIES, [accumulatedLimits, key]);
+  const currentEntry = entries[0] ?? null;
   const columnIndex = dataset ? dataset.columns.findIndex((c) => c.name === selectedName) : -1;
+
+  useEffect(() => {
+    // 已有对比图时输入框显示当前图的规格；切换测试项/清空后同步为空。
+    setDraftUpper(currentEntry?.upper !== null && currentEntry?.upper !== undefined ? String(currentEntry.upper) : '');
+    setDraftLower(currentEntry?.lower !== null && currentEntry?.lower !== undefined ? String(currentEntry.lower) : '');
+    // 只在切换测试项或图被创建/删除时回填，避免编辑输入时被覆盖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, currentEntry?.id]);
 
   useEffect(() => {
     if (!enabled || !dataset || columnIndex < 0) return;
@@ -120,7 +128,7 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
     const upper = draftUpperLimit;
     const lower = draftLowerLimit;
     if (upper === undefined || lower === undefined) return;
-    addAccumulatedLimit(key, { upper, lower });
+    setAccumulatedLimit(key, { upper, lower });
   };
 
   const removeEntry = (id: string) => {
@@ -128,6 +136,9 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
   };
 
   const clearEntries = () => {
+    // 清空规格对比图时同步清空当前编辑中的 Upper / Lower 草稿，避免残留旧规格
+    setDraftUpper('');
+    setDraftLower('');
     if (key) clearAccumulatedLimits(key);
   };
 
@@ -155,14 +166,14 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
           aria-pressed={enabled}
         >
           <Plus data-icon="inline-start" />
-          累加模式
+          规格对比
         </Button>
         {enabled ? (
           <>
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               Upper
               <Input
-                aria-label="累加规格上限"
+                aria-label="规格对比上限"
                 className="h-8 w-24"
                 inputMode="decimal"
                 placeholder={defaultUpper === null ? '不设限' : formatSpecLimit(defaultUpper)}
@@ -171,12 +182,18 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
                   const next = e.target.value;
                   if (NUMERIC_DRAFT.test(next)) setDraftUpper(next);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addEntry();
+                  }
+                }}
               />
             </label>
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               Lower
               <Input
-                aria-label="累加规格下限"
+                aria-label="规格对比下限"
                 className="h-8 w-24"
                 inputMode="decimal"
                 placeholder={defaultLower === null ? '不设限' : formatSpecLimit(defaultLower)}
@@ -185,10 +202,16 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
                   const next = e.target.value;
                   if (NUMERIC_DRAFT.test(next)) setDraftLower(next);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addEntry();
+                  }
+                }}
               />
             </label>
             <Button type="button" size="sm" variant="outline" disabled={!draftValid} onClick={addEntry}>
-              添加
+              {entries.length > 0 ? '更新' : '添加'}
             </Button>
             {entries.length > 0 ? (
               <Button type="button" size="sm" variant="ghost" onClick={clearEntries}>
@@ -196,7 +219,7 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
               </Button>
             ) : null}
             <span className="text-xs text-muted-foreground">
-              留空沿用原规格限；最多 {MAX_ENTRIES} 组
+              留空沿用原规格限；只保留一张对比图，回车或更新将修改当前图
             </span>
           </>
         ) : null}
@@ -245,7 +268,7 @@ export const AccumulateLimits: React.FC<AccumulateLimitsProps> = ({
       {enabled && analyses.length === 0 ? (
         <p className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
           <Trash2 className="size-3.5" />
-          还没有累加图：填好 Upper / Lower 后点「添加」。
+          还没有规格对比图：填好 Upper / Lower 后点「添加」。
         </p>
       ) : null}
     </div>

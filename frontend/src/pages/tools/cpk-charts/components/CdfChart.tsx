@@ -4,7 +4,7 @@
 // 选项（对齐 OPP cdfIsLog / cdfShowHundredths / displayCDFFill）：
 //   cdfLog 影响 Y 轴（log scale，range location=0.0001|0.001、length=1.0）
 import React from 'react';
-import { computeCdfSeries, formatTick, type ChartSettings, type ColumnAnalysis } from '../lib/stats';
+import { computeCdfSeries, formatSpecLimit, formatTick, type ChartSettings, type ColumnAnalysis } from '../lib/stats';
 import { H, PLOT_BOTTOM, PLOT_H, PLOT_LEFT, PLOT_RIGHT, PLOT_TOP, SPEC_COLOR, W, cptNiceNum, mapX, minorTicks, ticksFor, yTicksFor } from '../lib/layout';
 import PlotLegend from './PlotLegend';
 import StatsLabels from './StatsLabels';
@@ -70,6 +70,31 @@ const CdfChart: React.FC<CdfChartProps> = ({ analysis, settings, secondary, seco
   const unitSuffix = analysis?.column.unit ? ` (${analysis.column.unit})` : '';
   const limX = (v: number): number => mapX(dlo, dhi, v);
 
+  const renderSpecLimit = (value: number, labelPrefix: 'USL' | 'LSL') => {
+    const x = limX(value);
+    const label = `${labelPrefix} ${formatSpecLimit(value)}`;
+    if (x >= PLOT_LEFT && x <= PLOT_RIGHT) {
+      return <line x1={x} x2={x} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={2} strokeDasharray="4 3" />;
+    }
+    const offLeft = x < PLOT_LEFT;
+    const edgeX = offLeft ? PLOT_LEFT : PLOT_RIGHT;
+    return (
+      <g>
+        <line x1={edgeX} x2={edgeX} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={2} strokeDasharray="4 3" />
+        <text
+          x={offLeft ? PLOT_LEFT + 4 : PLOT_RIGHT - 4}
+          y={PLOT_TOP + 14}
+          textAnchor={offLeft ? 'start' : 'end'}
+          fontSize={9}
+          fontWeight={600}
+          fill={SPEC_COLOR}
+        >
+          {offLeft ? `← ${label}` : `${label} →`}
+        </text>
+      </g>
+    );
+  };
+
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="font-sans text-foreground" role="img" aria-label="CDF 累积分布图" preserveAspectRatio="xMidYMid meet">
       {settings.showTitle && analysis && (<text x={(PLOT_LEFT + PLOT_RIGHT) / 2} y={20} textAnchor="middle" fontSize={14} fontWeight={700} fill="currentColor">{analysis.column.name}{unitSuffix}</text>)}
@@ -80,8 +105,8 @@ const CdfChart: React.FC<CdfChartProps> = ({ analysis, settings, secondary, seco
       {settings.cdfFill && mainClosed && (<path d={mainClosed} fill={stroke || '#2563eb'} opacity={0.15} />)}
       {secC.length > 1 && secondary && (<polyline points={secC.join(' ')} fill="none" stroke={secondaryStroke || SPEC_COLOR} strokeWidth={1.75} opacity={0.9} />)}
       {mainC.length > 1 && analysis && (<polyline points={mainC.join(' ')} fill="none" stroke={stroke || '#2563eb'} strokeWidth={2} />)}
-      {analysis && settings.showLimits && analysis.column.upper !== null && limX(analysis.column.upper) >= PLOT_LEFT && limX(analysis.column.upper) <= PLOT_RIGHT && (<line x1={limX(analysis.column.upper)} x2={limX(analysis.column.upper)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={2} strokeDasharray="4 3" />)}
-      {analysis && settings.showLimits && analysis.column.lower !== null && limX(analysis.column.lower) >= PLOT_LEFT && limX(analysis.column.lower) <= PLOT_RIGHT && (<line x1={limX(analysis.column.lower)} x2={limX(analysis.column.lower)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={2} strokeDasharray="4 3" />)}
+      {analysis && settings.showLimits && analysis.column.upper !== null && renderSpecLimit(analysis.column.upper, 'USL')}
+      {analysis && settings.showLimits && analysis.column.lower !== null && renderSpecLimit(analysis.column.lower, 'LSL')}
       <line x1={PLOT_LEFT} x2={PLOT_RIGHT} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM} stroke="currentColor" strokeWidth={1.75} />
       {xMinor.map((v) => (<line key={'mn-' + v} x1={mapX(dlo, dhi, v)} x2={mapX(dlo, dhi, v)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 2.5} stroke="currentColor" strokeWidth={0.75} />))}
       {xTicks.map((t) => (<g key={t}><line x1={mapX(dlo, dhi, t)} x2={mapX(dlo, dhi, t)} y1={PLOT_BOTTOM} y2={PLOT_BOTTOM + 5} stroke="currentColor" strokeWidth={1} /><text x={mapX(dlo, dhi, t)} y={PLOT_BOTTOM + 18} textAnchor="middle" fontSize={11} fontWeight={500} fill="currentColor">{formatTick(t)}</text></g>))}
