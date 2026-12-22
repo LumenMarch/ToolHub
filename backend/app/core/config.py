@@ -198,6 +198,20 @@ class Settings(BaseSettings):
     # 探活结果缓存，避免每次 /llm/status 都压一次上游。
     LLM_HEALTH_CACHE_TTL_SECONDS: float = Field(default=15, ge=0)
 
+    # ===== 英汉互译专用 MiMo 接口 =====
+    # 与全局 LLM 网关隔离，避免翻译流量影响测试时间分析等其它工具。
+    EN_ZH_TRANSLATE_MIMO_ENABLED: bool = True
+    EN_ZH_TRANSLATE_MIMO_BASE_URL: str = "https://api.xiaomimimo.com/v1"
+    EN_ZH_TRANSLATE_MIMO_API_KEY: str = ""
+    EN_ZH_TRANSLATE_MIMO_MODEL: str = "mimo-v2.6-flash"
+    EN_ZH_TRANSLATE_MIMO_REASONING_EFFORT: str = "low"
+    # MiMo-V2.6 上下文窗口 1M；输出上限 128K，翻译请求预留足够预算容纳思考+译文
+    EN_ZH_TRANSLATE_MIMO_NUM_CTX: int = Field(default=1_000_000, ge=0)
+    EN_ZH_TRANSLATE_MIMO_MAX_TOKENS: int = Field(default=32768, ge=16)
+    # MiMo 支持较高并发；文档翻译按段落并发请求，显著缩短整体耗时
+    EN_ZH_TRANSLATE_MIMO_MAX_CONCURRENCY: int = Field(default=16, ge=1)
+    EN_ZH_TRANSLATE_MIMO_MAX_QUEUED: int = Field(default=64, ge=0)
+
     # ===== 用户注册审批 =====
     # 注册接口限流（Redis 共享滑动窗口，按 IP；Redis 不可用时降级进程内）。
     # 网关层仍建议再加一道全局限流。

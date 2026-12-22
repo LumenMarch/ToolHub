@@ -24,6 +24,7 @@ TOOL_PERMISSIONS = [
     ("tool:attendance-organizer:use", "使用出勤资料整理工具"),
     ("tool:atlas-merge:use", "使用AtlasLog Merge工具"),
     ("tool:cpk-charts:use", "使用OPP工具"),
+    ("tool:en-zh-translate:use", "使用英汉互译工具"),
     ("tool:image-to-pdf:use", "使用图片转PDF工具"),
     ("tool:box-plot:use", "使用箱线图工具"),
     ("tool:tt-time:use", "使用测试时间分析工具"),

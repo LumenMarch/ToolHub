@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
@@ -186,7 +186,11 @@ class LlmGateway:
     二次使用时报 got Future attached to a different loop。
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        profile_resolver: Callable[[], Awaitable[LlmProfile]] | None = None,
+    ) -> None:
+        self._profile_resolver = profile_resolver
         self.metrics = LlmMetrics()
         self.cache = LlmResultCache()
         # 弱引用键：循环销毁时运行时自然消失，不会滞留在已关闭的循环上
@@ -205,12 +209,18 @@ class LlmGateway:
         self._last_error: str | None = None
         self._probe: ProbeOutcome | None = None
 
+    async def _resolve_profile(self) -> LlmProfile:
+        """解析当前网关配置；默认走全局解析器，专用网关走注入解析器。"""
+        if self._profile_resolver is not None:
+            return await self._profile_resolver()
+        return await resolve_profile_async()
+
     # ----- 生命周期 -----
 
     async def startup(self) -> None:
         """预热配置与连接池；模型服务不可用不阻断应用启动。"""
         try:
-            profile = await resolve_profile_async()
+            profile = await self._resolve_profile()
             await self._runtime(profile)
             logger.info(
                 "LLM 网关就绪: provider={} base_url={} model={} concurrency={} queued={}",
@@ -319,7 +329,7 @@ class LlmGateway:
 
     async def complete(self, request: LlmRequest) -> LlmResult:
         """一次补全。返回前已完成清洗、记账与写缓存。"""
-        profile = await resolve_profile_async()
+        profile = await self._resolve_profile()
         self._ensure_usable(profile)
         started = time.monotonic()
 
@@ -448,7 +458,7 @@ class LlmGateway:
         - 闸门在整个流期间持续持有（流式请求同样占着模型）；
         - 重试只发生在第一个正文片段之前，至多一次（见下方注释）。
         """
-        profile = await resolve_profile_async()
+        profile = await self._resolve_profile()
         self._ensure_usable(profile)
         started = time.monotonic()
 
@@ -604,7 +614,7 @@ class LlmGateway:
         """探活上游（顺带列模型）。结果按 TTL 复用，避免状态页把模型压垮。"""
         # TTL 是运行时配置（管理台可覆盖），所以先解析配置再判新鲜度。
         # 配置写入路径会显式 invalidate_probe_cache()，不会因为复用而读到旧结论。
-        profile = await resolve_profile_async()
+        profile = await self._resolve_profile()
         ttl = profile.health_cache_ttl_seconds
         fresh = (
             self._probe is not None and time.monotonic() - self._probe.checked_at < ttl
@@ -677,7 +687,7 @@ class LlmGateway:
 
     async def status(self, *, probe: bool = True) -> dict[str, Any]:
         """给 /llm/status 用的全景视图：配置 + 队列 + 指标 + 缓存 + 探活。"""
-        profile = await resolve_profile_async()
+        profile = await self._resolve_profile()
         runtime = self._runtimes.get(asyncio.get_running_loop())
         gate = runtime.gate if runtime is not None else None
         if probe and profile.configured:

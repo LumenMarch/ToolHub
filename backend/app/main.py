@@ -343,17 +343,21 @@ async def recover_asset_comparison_jobs() -> None:
 
 
 async def start_llm_gateway() -> None:
-    """启动全局 LLM 网关（连接池 + 闸门预热）。"""
+    """启动全局 LLM 网关与英汉互译专用 MiMo 网关（连接池 + 闸门预热）。"""
+    from app.services.en_zh_translate_llm import en_zh_mimo_gateway
     from app.services.llm import llm_gateway
 
     await llm_gateway.startup()
+    await en_zh_mimo_gateway.startup()
 
 
 async def shutdown_llm_gateway() -> None:
-    """关闭全局 LLM 网关的连接池。"""
+    """关闭全局 LLM 网关与英汉互译专用 MiMo 网关的连接池。"""
+    from app.services.en_zh_translate_llm import en_zh_mimo_gateway
     from app.services.llm import llm_gateway
 
     await llm_gateway.shutdown()
+    await en_zh_mimo_gateway.shutdown()
 
 
 async def shutdown_asset_comparison_jobs() -> None:
