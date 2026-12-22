@@ -203,7 +203,7 @@ const Export: React.FC = () => {
                 title={
                   hasBothDatasets && compareMode
                     ? '按对比模式生成 .numbers：A列Item，B/C列为数据A/数据B图表'
-                    : '按单文件生成 .numbers：A列Item，B列为图表，累加模式追加列'
+                    : '按单文件生成 .numbers：A列Item，B列为图表，规格对比追加列'
                 }
               >
                 <Images data-icon="inline-start" />

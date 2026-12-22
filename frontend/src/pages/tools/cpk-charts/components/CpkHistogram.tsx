@@ -5,6 +5,7 @@ import {
   type ChartSettings,
   type ColumnAnalysis,
   formatHistogramTopLabel,
+  formatSpecLimit,
   formatTick,
   histogramAutoYMax,
 } from '../lib/stats';
@@ -86,6 +87,31 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
   // 对齐 OPP：Count 模式 minorTicksPerInterval=4，Percent=3
   const yMinorFracs = s.showPercentage ? [0.25, 0.5, 0.75] : [0.2, 0.4, 0.6, 0.8];
   const barY = (val: number): number => PLOT_BOTTOM - (val / yMax) * PLOT_H;
+
+  const renderSpecLimit = (value: number, labelPrefix: 'USL' | 'LSL') => {
+    const x = mapX(plo, phi, value);
+    const label = `${labelPrefix} ${formatSpecLimit(value)}`;
+    if (x >= PLOT_LEFT && x <= PLOT_RIGHT) {
+      return <line x1={x} x2={x} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={3} />;
+    }
+    const offLeft = x < PLOT_LEFT;
+    const edgeX = offLeft ? PLOT_LEFT : PLOT_RIGHT;
+    return (
+      <g>
+        <line x1={edgeX} x2={edgeX} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={3} strokeDasharray="4 3" />
+        <text
+          x={offLeft ? PLOT_LEFT + 4 : PLOT_RIGHT - 4}
+          y={PLOT_TOP + 14}
+          textAnchor={offLeft ? 'start' : 'end'}
+          fontSize={9}
+          fontWeight={600}
+          fill={SPEC_COLOR}
+        >
+          {offLeft ? `← ${label}` : `${label} →`}
+        </text>
+      </g>
+    );
+  };
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="font-sans text-foreground" role="img" aria-label={`${column.name} CPK 直方图`} preserveAspectRatio="xMidYMid meet">
@@ -174,13 +200,9 @@ const CpkHistogram: React.FC<CpkHistogramProps> = ({ analysis, settings, extraSt
       })}
       </g>
 
-      {/* 规格限红线 */}
-      {s.showLimits && column.upper !== null && mapX(plo, phi, column.upper) >= PLOT_LEFT && mapX(plo, phi, column.upper) <= PLOT_RIGHT && (
-        <line x1={mapX(plo, phi, column.upper)} x2={mapX(plo, phi, column.upper)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={3} />
-      )}
-      {s.showLimits && column.lower !== null && mapX(plo, phi, column.lower) >= PLOT_LEFT && mapX(plo, phi, column.lower) <= PLOT_RIGHT && (
-        <line x1={mapX(plo, phi, column.lower)} x2={mapX(plo, phi, column.lower)} y1={PLOT_TOP} y2={PLOT_BOTTOM} stroke={SPEC_COLOR} strokeWidth={3} />
-      )}
+      {/* 规格限红线：超出当前绘图域时固定到边缘并标注，避免远侧规格限压缩数据图 */}
+      {s.showLimits && column.upper !== null && renderSpecLimit(column.upper, 'USL')}
+      {s.showLimits && column.lower !== null && renderSpecLimit(column.lower, 'LSL')}
       {s.showLimits && !hasLimits && (
         <text x={PLOT_RIGHT - 6} y={PLOT_TOP + 15} textAnchor="end" fontSize={11} fontWeight={500} fill="currentColor">[ NO SPEC LIMITS ]</text>
       )}

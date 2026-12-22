@@ -33,7 +33,7 @@ export interface AccumulatedLimit {
 
 export const accumulatedKey = (uploadId: string, name: string): string => `${uploadId}:${name}`;
 
-const MAX_ACCUMULATED_LIMITS = 20;
+let accumulatedLimitSeq = 0;
 
 interface OppState {
   fileA: File | null;
@@ -83,7 +83,7 @@ interface OppActions {
   setExcludeFail: (v: boolean) => void;
   setExcludeNoLimits: (v: boolean) => void;
   setItemScope: (v: ItemScope) => void;
-  addAccumulatedLimit: (key: string, limit: { upper: number | null; lower: number | null }) => void;
+  setAccumulatedLimit: (key: string, limit: { upper: number | null; lower: number | null }) => void;
   removeAccumulatedLimit: (key: string, id: string) => void;
   clearAccumulatedLimits: (key: string) => void;
   /** 迁移自 index.tsx 的 handleFileA/B */
@@ -261,15 +261,23 @@ export const useOppStore = create<OppStore>()(
       setExcludeFail: (v) => set({ excludeFail: v }),
       setExcludeNoLimits: (v) => set({ excludeNoLimits: v }),
       setItemScope: (v) => set({ itemScope: v }),
-      addAccumulatedLimit: (key, limit) =>
+      setAccumulatedLimit: (key, limit) =>
         set((s) => {
           const current = s.accumulatedLimits[key] ?? [];
-          if (current.length >= MAX_ACCUMULATED_LIMITS) return s;
-          if (current.some((e) => e.upper === limit.upper && e.lower === limit.lower)) return s;
+          const existing = current[0];
+          // 累加模式只保留一张对比图：已有图时更新规格，不再追加新图。
+          if (existing && existing.upper === limit.upper && existing.lower === limit.lower) {
+            return s;
+          }
           return {
             accumulatedLimits: {
               ...s.accumulatedLimits,
-              [key]: [...current, { ...limit, id: `${Date.now()}-${current.length}` }],
+              [key]: [
+                {
+                  ...limit,
+                  id: existing?.id ?? `${Date.now().toString(36)}-${(accumulatedLimitSeq += 1).toString(36)}`,
+                },
+              ],
             },
           };
         }),
@@ -527,7 +535,7 @@ function cachedFilteredItems(
   return out;
 }
 
-/** 左侧来源筛选（两边/仅一边）的计数基准：已应用搜索、去除原数据不良、无Limits过滤，未应用来源筛选。 */
+/** 左侧来源筛选（两边/仅一边）的计数基准：已应用搜索、去除FAIL数据、无Limits过滤，未应用来源筛选。 */
 export function getFilteredBase(state: OppState): MergeItem[] {
   return cachedFilteredItems(state, 'base');
 }

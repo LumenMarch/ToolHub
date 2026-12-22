@@ -19,6 +19,12 @@ const NumInput: React.FC<{ label: string; manual: number | null; auto: number | 
         inputMode="decimal"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
         onBlur={() => {
           const t = draft.trim();
           if (t === '') onManual(null);

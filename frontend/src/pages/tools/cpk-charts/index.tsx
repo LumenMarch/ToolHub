@@ -160,7 +160,7 @@ const CpkChartsTool: React.FC = () => {
                 className="cursor-pointer text-xs font-medium leading-none select-none text-muted-foreground transition-colors hover:text-foreground"
                 title="去除 Test Pass/Fail Status != PASS 的行，并隐藏表头带 ERROR 的项目"
               >
-                去除原数据不良
+                去除FAIL数据
               </label>
             </div>
             <div className="flex items-center gap-2">
