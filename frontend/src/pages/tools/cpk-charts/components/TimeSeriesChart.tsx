@@ -22,8 +22,11 @@ function yRangeOf(a: ColumnAnalysis | null, b?: ColumnAnalysis | null, s?: Chart
     if (vLo < lo) lo = vLo;
     if (vHi > hi) hi = vHi;
   }
-  if (a?.column.lower != null) lo = Math.min(lo, a.column.lower);
-  if (a?.column.upper != null) hi = Math.max(hi, a.column.upper);
+  // 对齐 OPP calculateAxisLimits: Show Limits 开启时才把规格限并入 Y 轴范围
+  if (s?.showLimits) {
+    if (a?.column.lower != null) lo = Math.min(lo, a.column.lower);
+    if (a?.column.upper != null) hi = Math.max(hi, a.column.upper);
+  }
   if (s && s.upperRange !== null) hi = s.upperRange;
   if (s && s.lowerRange !== null) lo = s.lowerRange;
   if (!(hi > lo)) return [lo - 1, hi + 1];
