@@ -87,8 +87,8 @@ def safe_download_stem(source_name: str) -> str:
     cleaned = "".join(char for char in stem if ord(char) >= 0x20 and ord(char) != 0x7F)
     cleaned = INVALID_NAME_CHARS.sub("_", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    cleaned = re.sub(r"^\.+", "", cleaned)
-    cleaned = re.sub(r"[. ]+$", "", cleaned)
+    cleaned = cleaned.lstrip(".")
+    cleaned = cleaned.rstrip(". ")
     base = cleaned[:60] or "converted"
     if RESERVED_NAMES.fullmatch(base):
         base = f"{base}-"

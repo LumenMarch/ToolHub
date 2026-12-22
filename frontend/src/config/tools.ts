@@ -5,6 +5,7 @@ import {
   FileType2,
   FolderTree,
   Images,
+  Languages,
   QrCode,
   RotateCcw,
   Search,
@@ -45,6 +46,7 @@ const BoxPlot = React.lazy(() => import('../pages/tools/box-plot/index'))
 const TtTime = React.lazy(() => import('../pages/tools/tt-time/index'))
 const RetestRate = React.lazy(() => import('../pages/tools/retest-rate/index'))
 const FormatConvert = React.lazy(() => import('../pages/tools/format-convert/index'))
+const EnZhTranslate = React.lazy(() => import('../pages/tools/en-zh-translate/index'))
 
 export const toolsConfig: ToolDefinition[] = [
   {
@@ -124,6 +126,17 @@ export const toolsConfig: ToolDefinition[] = [
     path: '/tools/image-to-pdf',
     description: '将单张或多张图片按顺序合并为单个 PDF 文件。',
     component: ImageToPdf,
+  },
+  {
+    id: 'en-zh-translate',
+    auditSlug: 'en_zh_translate',
+    category: 'utility',
+    permission: 'tool:en-zh-translate:use',
+    name: '英汉互译',
+    icon: Languages,
+    path: '/tools/en-zh-translate',
+    description: '英文与中文自动互译，支持文本实时翻译与 PDF/Word 文档翻译。',
+    component: EnZhTranslate,
   },
   {
     id: 'box-plot',

@@ -17,6 +17,11 @@ from app.core.config import settings
 from app.core.constants import MAX_UPLOAD_BYTES
 from app.db.locks import advisory_lock
 from app.db.session import SessionLocal
+from app.services.en_zh_translate_document import (
+    cleanup_expired_document_jobs,
+    shutdown_document_jobs,
+    start_document_jobs,
+)
 
 # 单个 multipart part 与 tus 单文件共用同一上限（当前实现仅用 tus，
 # 这里保持一致，避免未来新增 multipart 端点时出现第二套限制）。
@@ -37,8 +42,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await start_unapproved_user_cleanup()
     await recover_asset_comparison_jobs()
     await start_llm_gateway()
+    await start_document_jobs()
     yield
     # shutdown 顺序（与原注册顺序一致）
+    await shutdown_document_jobs()
     await shutdown_llm_gateway()
     await shutdown_asset_comparison_jobs()
     await shutdown_realtime_redis()
@@ -121,6 +128,7 @@ def cleanup_task_artifacts() -> None:
 
     asset_comparison_job_manager.cleanup()
     removed_atlas_jobs = atlas_merge_jobs.cleanup_expired()
+    cleanup_expired_document_jobs()
     UploadStore().cleanup_expired(max_age_hours=24)
     opp_parser.cleanup(OPP_CACHE_DIR, max_age_hours=24 * 3)
     result = task_artifact_store.cleanup()
@@ -343,17 +351,21 @@ async def recover_asset_comparison_jobs() -> None:
 
 
 async def start_llm_gateway() -> None:
-    """启动全局 LLM 网关（连接池 + 闸门预热）。"""
+    """启动全局 LLM 网关与英汉互译专用 MiMo 网关（连接池 + 闸门预热）。"""
+    from app.services.en_zh_translate_llm import en_zh_mimo_gateway
     from app.services.llm import llm_gateway
 
     await llm_gateway.startup()
+    await en_zh_mimo_gateway.startup()
 
 
 async def shutdown_llm_gateway() -> None:
-    """关闭全局 LLM 网关的连接池。"""
+    """关闭全局 LLM 网关与英汉互译专用 MiMo 网关的连接池。"""
+    from app.services.en_zh_translate_llm import en_zh_mimo_gateway
     from app.services.llm import llm_gateway
 
     await llm_gateway.shutdown()
+    await en_zh_mimo_gateway.shutdown()
 
 
 async def shutdown_asset_comparison_jobs() -> None:

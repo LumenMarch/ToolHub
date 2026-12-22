@@ -290,9 +290,12 @@ def _ocr_pdf(source: Path, step_dir: Path) -> Path:
 
 def _docx_text_length(path: Path) -> int:
     from docx import Document
+    from docx.oxml.ns import qn
 
     document = Document(path)
-    return sum(len(paragraph.text.strip()) for paragraph in document.paragraphs)
+    return sum(
+        len((node.text or "").strip()) for node in document.element.body.iter(qn("w:t"))
+    )
 
 
 def _build_text_docx(source: Path, output: Path) -> None:
@@ -361,6 +364,39 @@ def _pdf_to_docx_images(source: Path, output: Path, dpi: int = 150) -> None:
     finally:
         pdf.close()
     document.save(str(output))
+
+
+def convert_pdf_to_translatable_docx(source: Path, work_dir: Path) -> Path:
+    """PDF → 可翻译 Word：扫描件先 OCR，再生成带文本层的 DOCX。
+
+    与通用 PDF→Word 不同，这里不会生成纯图片 DOCX，保证后续能够提取段落翻译。
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    pdf_source = source
+    if is_scanned_pdf(source):
+        pdf_source = _ocr_pdf(source, work_dir)
+
+    output = work_dir / f"{pdf_source.stem}.docx"
+    try:
+        from pdf2docx import Converter
+    except ImportError:
+        raise ConversionError("服务器缺少 PDF→Word 组件") from None
+    try:
+        converter = Converter(str(pdf_source))
+        converter.convert(str(output))
+        converter.close()
+    except Exception as exc:  # noqa: BLE001 - 第三方库异常统一转换提示
+        raise ConversionError(f"PDF 转 Word 失败：{exc}") from None
+
+    try:
+        empty = _docx_text_length(output) == 0
+    except Exception:  # noqa: BLE001 - 输出损坏时同样走兜底
+        empty = True
+    if empty and _pdf_text_chars(pdf_source)[0] > 0:
+        _build_text_docx(pdf_source, output)
+    if not output.is_file():
+        raise ConversionError("PDF 转 Word 未生成输出文件")
+    return output
 
 
 def _run_pdf(source: Path, target: str, step_dir: Path) -> Path:

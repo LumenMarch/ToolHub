@@ -17,7 +17,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.crud.crud_llm_config import read_overrides
+from app.crud.crud_llm_config import (
+    EN_ZH_MIMO_CONFIG_ROW_ID,
+    get_config_by_id,
+    read_overrides,
+    read_overrides_for,
+)
 from app.services.llm.types import LlmProfile, _mask_secret
 
 
@@ -150,6 +155,128 @@ async def resolve_profile_async() -> LlmProfile:
         db = SessionLocal()
         try:
             return resolve_profile(db)
+        finally:
+            db.close()
+
+    return await asyncio.to_thread(_load)
+
+
+def resolve_en_zh_mimo_profile(db: Session) -> LlmProfile:
+    """解析英汉互译专用 MiMo 配置：DB 第 2 行覆盖 env 默认值。"""
+    overrides = read_overrides_for(db, EN_ZH_MIMO_CONFIG_ROW_ID)
+    row = get_config_by_id(db, EN_ZH_MIMO_CONFIG_ROW_ID)
+    version = row.version if row is not None and row.version else 0
+    return LlmProfile(
+        enabled=bool(
+            _pick(overrides, "enabled", settings.EN_ZH_TRANSLATE_MIMO_ENABLED)
+        ),
+        provider=str(_pick(overrides, "provider", "openai_compat")).strip()
+        or "openai_compat",
+        base_url=str(
+            _pick(
+                overrides,
+                "base_url",
+                settings.EN_ZH_TRANSLATE_MIMO_BASE_URL,
+            )
+        ).strip(),
+        api_key=str(
+            _pick(
+                overrides,
+                "api_key",
+                settings.EN_ZH_TRANSLATE_MIMO_API_KEY,
+            )
+        ),
+        model=str(
+            _pick(overrides, "model", settings.EN_ZH_TRANSLATE_MIMO_MODEL)
+        ).strip(),
+        timeout_seconds=float(
+            _pick(overrides, "timeout_seconds", settings.LLM_TIMEOUT_SECONDS)
+        ),
+        connect_timeout_seconds=float(
+            _pick(
+                overrides,
+                "connect_timeout_seconds",
+                settings.LLM_CONNECT_TIMEOUT_SECONDS,
+            )
+        ),
+        max_tokens=int(
+            _pick(
+                overrides,
+                "max_tokens",
+                settings.EN_ZH_TRANSLATE_MIMO_MAX_TOKENS,
+            )
+        ),
+        temperature=float(_pick(overrides, "temperature", settings.LLM_TEMPERATURE)),
+        reasoning_effort=str(
+            _pick(
+                overrides,
+                "reasoning_effort",
+                settings.EN_ZH_TRANSLATE_MIMO_REASONING_EFFORT,
+            )
+        ),
+        num_ctx=int(
+            _pick(
+                overrides,
+                "num_ctx",
+                settings.EN_ZH_TRANSLATE_MIMO_NUM_CTX,
+            )
+        ),
+        max_concurrency=int(
+            _pick(
+                overrides,
+                "max_concurrency",
+                settings.EN_ZH_TRANSLATE_MIMO_MAX_CONCURRENCY,
+            )
+        ),
+        max_queued=int(
+            _pick(
+                overrides,
+                "max_queued",
+                settings.EN_ZH_TRANSLATE_MIMO_MAX_QUEUED,
+            )
+        ),
+        max_retries=int(_pick(overrides, "max_retries", settings.LLM_MAX_RETRIES)),
+        retry_base_delay_seconds=float(
+            _pick(
+                overrides,
+                "retry_base_delay_seconds",
+                settings.LLM_RETRY_BASE_DELAY_SECONDS,
+            )
+        ),
+        allowed_failures=int(
+            _pick(overrides, "allowed_failures", settings.LLM_ALLOWED_FAILURES)
+        ),
+        cooldown_seconds=float(
+            _pick(overrides, "cooldown_seconds", settings.LLM_COOLDOWN_SECONDS)
+        ),
+        cache_ttl_seconds=int(
+            _pick(overrides, "cache_ttl_seconds", settings.LLM_CACHE_TTL_SECONDS)
+        ),
+        cache_max_entries=int(
+            _pick(overrides, "cache_max_entries", settings.LLM_CACHE_MAX_ENTRIES)
+        ),
+        health_cache_ttl_seconds=float(
+            _pick(
+                overrides,
+                "health_cache_ttl_seconds",
+                settings.LLM_HEALTH_CACHE_TTL_SECONDS,
+            )
+        ),
+        config_version=version,
+        source="db" if overrides else "env",
+        overridden_fields=frozenset(overrides),
+        requires_api_key=True,
+    )
+
+
+async def resolve_en_zh_mimo_profile_async() -> LlmProfile:
+    """异步读取英汉互译专用 MiMo 配置。"""
+    from app.db.session import SessionLocal
+
+    def _load() -> LlmProfile:
+        db = SessionLocal()
+        try:
+            return resolve_en_zh_mimo_profile(db)
         finally:
             db.close()
 

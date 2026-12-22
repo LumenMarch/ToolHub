@@ -169,11 +169,17 @@ class LlmProfile:
     overridden_fields: frozenset[str] = frozenset()
     # 总开关：关闭时网关直接回 LlmDisabledError，状态接口照常报告原因
     enabled: bool = True
+    # 托管服务必须提供 API Key；本地 llama.cpp 等端点可以留空
+    requires_api_key: bool = False
 
     @property
     def configured(self) -> bool:
         """是否具备发起推理的最小条件。"""
-        return bool(self.base_url.strip() and self.model.strip())
+        if not self.base_url.strip() or not self.model.strip():
+            return False
+        if self.requires_api_key and not self.api_key.strip():
+            return False
+        return True
 
     def describe(self) -> dict[str, Any]:
         """给状态/配置接口用的自描述视图；api_key 永远只回掩码。"""
@@ -201,6 +207,7 @@ class LlmProfile:
             "source": self.source,
             "apiKeySet": bool(self.api_key),
             "apiKeyMask": _mask_secret(self.api_key),
+            "requiresApiKey": self.requires_api_key,
         }
 
 

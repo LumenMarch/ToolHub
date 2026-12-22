@@ -15,6 +15,8 @@ from app.models.llm_config import LlmConfig
 
 # 单行表的固定主键
 CONFIG_ROW_ID = 1
+# 英汉互译专用 MiMo 配置行：复用同一张表，避免再建一套配置表
+EN_ZH_MIMO_CONFIG_ROW_ID = 2
 
 # 可覆盖字段（同时也是 PATCH 能接受的字段集合）
 OVERRIDABLE_FIELDS: tuple[str, ...] = (
@@ -43,7 +45,12 @@ OVERRIDABLE_FIELDS: tuple[str, ...] = (
 
 def get_config(db: Session) -> LlmConfig | None:
     """读取覆盖层行；从未配置过时返回 None（表示完全继承 env）。"""
-    return db.get(LlmConfig, CONFIG_ROW_ID)
+    return get_config_by_id(db, CONFIG_ROW_ID)
+
+
+def get_config_by_id(db: Session, row_id: int) -> LlmConfig | None:
+    """按主键读取配置行；用于全局配置与英汉互译专用配置。"""
+    return db.get(LlmConfig, row_id)
 
 
 def get_or_create(db: Session) -> LlmConfig:
@@ -70,8 +77,13 @@ def get_or_create(db: Session) -> LlmConfig:
 
 
 def read_overrides(db: Session) -> dict[str, Any]:
-    """返回非空覆盖字段；无行时为空 dict。"""
-    row = get_config(db)
+    """返回全局配置的非空覆盖字段；无行时为空 dict。"""
+    return read_overrides_for(db, CONFIG_ROW_ID)
+
+
+def read_overrides_for(db: Session, row_id: int) -> dict[str, Any]:
+    """返回指定配置行的非空覆盖字段；无行时为空 dict。"""
+    row = get_config_by_id(db, row_id)
     if row is None:
         return {}
     return {

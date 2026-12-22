@@ -13,6 +13,7 @@ from app.api.endpoints import (
     auth,
     box_plot,
     cpk_charts,
+    en_zh_translate,
     format_convert,
     image_to_pdf,
     llm,
@@ -57,6 +58,11 @@ api_router.include_router(
 )
 api_router.include_router(
     cpk_charts.router, prefix="/tools/cpk-charts", tags=["cpk_charts"]
+)
+api_router.include_router(
+    en_zh_translate.router,
+    prefix="/tools/en-zh-translate",
+    tags=["en_zh_translate"],
 )
 api_router.include_router(
     format_convert.router,
