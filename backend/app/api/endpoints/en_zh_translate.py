@@ -30,6 +30,7 @@ from app.services.en_zh_translate_document import (
     ALLOWED_DOCUMENT_SUFFIXES,
     DOCX_MEDIA_TYPE,
     DocumentImportError,
+    DocumentJobBusyError,
     DocumentJobNotFoundError,
     DocumentJobNotReadyError,
     create_document_job,
@@ -238,6 +239,8 @@ def create_document_translate_job(
             source_name=filename,
             direction=req.direction,
         )
+    except DocumentJobBusyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (DocumentImportError, TranslationValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

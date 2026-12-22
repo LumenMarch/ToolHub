@@ -290,9 +290,12 @@ def _ocr_pdf(source: Path, step_dir: Path) -> Path:
 
 def _docx_text_length(path: Path) -> int:
     from docx import Document
+    from docx.oxml.ns import qn
 
     document = Document(path)
-    return sum(len(paragraph.text.strip()) for paragraph in document.paragraphs)
+    return sum(
+        len((node.text or "").strip()) for node in document.element.body.iter(qn("w:t"))
+    )
 
 
 def _build_text_docx(source: Path, output: Path) -> None:

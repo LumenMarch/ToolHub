@@ -277,6 +277,41 @@ def test_pdf_to_docx_falls_back_when_pdf2docx_is_empty(
     assert "fallback text survives" in text
 
 
+def test_pdf_to_docx_keeps_table_only_output(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    import types
+
+    from docx import Document
+    from reportlab.pdfgen import canvas as pdf_canvas
+
+    source = tmp_path / "input.pdf"
+    pdf = pdf_canvas.Canvas(str(source))
+    pdf.drawString(72, 720, "fallback text survives")
+    pdf.save()
+
+    class FakeConverter:
+        def __init__(self, _path: str) -> None:
+            pass
+
+        def convert(self, output: str) -> None:
+            document = Document()
+            document.add_table(rows=1, cols=1).cell(0, 0).text = "table content"
+            document.save(output)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setitem(
+        sys.modules, "pdf2docx", types.SimpleNamespace(Converter=FakeConverter)
+    )
+    output = converter.convert_file(
+        source=source,
+        target="docx",
+        work_dir=tmp_path / "work",
+    )
+    assert Document(output).tables[0].cell(0, 0).text == "table content"
+
+
 def test_pdf_to_images_zip(tmp_path: Path) -> None:
     import zipfile
 

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import os
 import re
@@ -14,7 +13,9 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from loguru import logger
+from portalocker import BoundedSemaphore
 
 from app.core.config import settings
 from app.services.en_zh_translate import (
@@ -63,6 +65,10 @@ class DocumentJobNotReadyError(RuntimeError):
     """任务尚未完成。"""
 
 
+class DocumentJobBusyError(RuntimeError):
+    """文档翻译队列已满或正在关闭。"""
+
+
 class DocumentImportError(ValueError):
     """文件格式或内容不允许导入翻译。"""
 
@@ -73,6 +79,51 @@ class TextUnit:
     paragraph: Paragraph | None
     cell: Any | None
     text: str
+
+
+class _DocumentWorker:
+    def __init__(self) -> None:
+        self.concurrency = settings.EN_ZH_TRANSLATE_MIMO_MAX_CONCURRENCY
+        self.capacity = self.concurrency + settings.EN_ZH_TRANSLATE_MIMO_MAX_QUEUED
+        self.lock_dir = _jobs_root() / ".slots"
+        self.lock_dir.mkdir(parents=True, exist_ok=True)
+        self.loop = asyncio.get_running_loop()
+        self.local_model_slots = asyncio.Semaphore(self.concurrency)
+        self.stopping = threading.Event()
+        self.executor = ThreadPoolExecutor(
+            max_workers=self.concurrency, thread_name_prefix="en-zh-document"
+        )
+
+    def slots(self, name: str, capacity: int) -> BoundedSemaphore:
+        # API 进程共享任务目录，文件锁随持有它的进程退出而释放。
+        return BoundedSemaphore(capacity, name=name, directory=str(self.lock_dir))
+
+    @asynccontextmanager
+    async def model_slot(self) -> AsyncIterator[None]:
+        async with self.local_model_slots:
+            slot = self.slots("model", self.concurrency)
+            while slot.acquire(timeout=0, fail_when_locked=False) is None:
+                await asyncio.sleep(0.1)
+            try:
+                yield
+            finally:
+                slot.release()
+
+
+_worker: _DocumentWorker | None = None
+
+
+async def start_document_jobs() -> None:
+    global _worker
+    _worker = _DocumentWorker()
+
+
+async def shutdown_document_jobs() -> None:
+    global _worker
+    worker, _worker = _worker, None
+    if worker is not None:
+        worker.stopping.set()
+        await asyncio.to_thread(worker.executor.shutdown, cancel_futures=True)
 
 
 def _jobs_root() -> Path:
@@ -94,7 +145,8 @@ def _read_status(job_dir: Path) -> dict[str, Any]:
     return json.loads(_status_path(job_dir).read_text(encoding="utf-8"))
 
 
-def _cleanup_expired(root: Path) -> None:
+def cleanup_expired_document_jobs() -> None:
+    root = _jobs_root()
     if not root.is_dir():
         return
     cutoff = time.time() - JOB_TTL_SECONDS
@@ -108,7 +160,7 @@ def _cleanup_expired(root: Path) -> None:
                 if status_path.exists()
                 else entry.stat().st_mtime
             )
-            if updated_at < cutoff:
+            if updated_at <= cutoff:
                 shutil.rmtree(entry, ignore_errors=True)
         except OSError:
             continue
@@ -223,15 +275,16 @@ def _split_segments(text: str) -> list[str]:
     return [part.strip() for part in re.split(r"[\t\r\n]+", text) if part.strip()]
 
 
-def _set_paragraph_text(paragraph: Paragraph, text: str) -> None:
+def _set_paragraph_text(paragraph: Paragraph, text: str) -> bool:
     """替换段落文本，保留段落样式、run 格式、图片、tab 和换行结构。
 
     优先把译文按原段落中的文本节点数量逐段映射，避免译文里的换行/制表符
     与原文已有的 w:br / w:tab 叠加导致分页错位。
     """
     nodes = _text_nodes(paragraph)
-    if not nodes:
-        return
+    remaining = sum(_is_translatable(node.text or "") for node in nodes)
+    if not remaining or not text.strip():
+        return False
     segments = _split_segments(text)
     if len(segments) == len(nodes):
         for node, segment in zip(nodes, segments, strict=True):
@@ -240,29 +293,78 @@ def _set_paragraph_text(paragraph: Paragraph, text: str) -> None:
                 continue
             node.text = segment
             node.set(_XML_SPACE, "preserve")
-        return
+        return True
 
-    translatable = [node for node in nodes if _is_translatable(node.text or "")]
-    if not translatable:
-        return
-    first = translatable[0]
     normalized = re.sub(r"[\t\r\n]+", " ", text).strip()
-    # 原文中位于首个可翻译节点之前的纯符号节点保持不变；
-    # 若译文也带出了同样的符号，去掉译文中的重复符号。
+    # 原样出现在译文里的数字和符号用作边界；其余译文按原 run 的长度分配。
+    cursor = 0
+    pending = []
+    last_anchor = None
+    claimed: list[tuple[int, int]] = []
+
+    def write_span(span: str) -> None:
+        if not pending:
+            if last_anchor is not None:
+                last_anchor.text += span
+            return
+        total = sum(len(node.text) for node in pending)
+        offset = 0
+        weight = 0
+        for index, node in enumerate(pending):
+            weight += len(node.text)
+            end = round(len(span) * weight / total)
+            if len(span) >= len(pending):
+                end = min(max(offset + 1, end), len(span) - (len(pending) - index - 1))
+            node.text = span[offset:end]
+            node.set(_XML_SPACE, "preserve")
+            offset = end
+        pending.clear()
+
     for node in nodes:
-        if node is first:
-            break
-        if _is_translatable(node.text or ""):
+        original = node.text or ""
+        if _is_translatable(original):
+            pending.append(node)
+            remaining -= 1
             continue
-        symbol = (node.text or "").strip()
-        if symbol and normalized.startswith(symbol):
-            normalized = normalized[len(symbol) :].lstrip()
-    first.text = normalized
-    first.set(_XML_SPACE, "preserve")
-    for node in translatable[1:]:
-        parent = node.getparent()
-        if parent is not None:
-            parent.remove(node)
+        literal = original.strip()
+        if not literal:
+            continue
+        # 不把 12 当成 123 中已翻译的数字。
+        pattern = re.escape(literal)
+        if literal[0].isdigit():
+            pattern = r"(?<!\d)" + pattern
+        if literal[-1].isdigit():
+            pattern += r"(?!\d)"
+        matches = [
+            m
+            for m in re.finditer(pattern, normalized)
+            if not any(start < m.end() and m.start() < end for start, end in claimed)
+        ]
+        match = next((m for m in matches if m.start() >= cursor), None)
+        if match is None:
+            if matches:
+                # 译文调整了顺序：保留译文原位置，并清空对应原文节点。
+                claimed.append(matches[0].span())
+                node.text = ""
+            continue
+        claimed.append(match.span())
+        before = normalized[cursor : match.start()]
+        after = normalized[match.end() :]
+        if (
+            (pending and not before.strip())
+            or (remaining and not after.strip())
+            or (remaining and not pending and before.strip())
+        ):
+            # 数字/符号换了位置，保留其在译文中的位置，避免把译文放进符号 run。
+            node.text = ""
+            continue
+        write_span(before)
+        node.text = match.group()
+        node.set(_XML_SPACE, "preserve")
+        last_anchor = node
+        cursor = match.end()
+    write_span(normalized[cursor:])
+    return True
 
 
 def _set_cell_text(cell: Any, text: str) -> None:
@@ -275,8 +377,19 @@ def _set_cell_text(cell: Any, text: str) -> None:
         for paragraph, segment in zip(text_paragraphs, segments, strict=True):
             _set_paragraph_text(paragraph, segment)
         return
-    _set_paragraph_text(text_paragraphs[0], text)
-    for extra in text_paragraphs[1:]:
+    target = next(
+        (
+            paragraph
+            for paragraph in text_paragraphs
+            if _set_paragraph_text(paragraph, text)
+        ),
+        None,
+    )
+    if target is None:
+        return
+    for extra in text_paragraphs:
+        if extra is target:
+            continue
         for node in _text_nodes(extra):
             parent = node.getparent()
             if parent is not None:
@@ -326,11 +439,9 @@ def _split_text_chunks(text: str, limit: int = 1800) -> list[str]:
     return chunks or [text[:limit]]
 
 
-async def _translate_chunk(
-    chunk: str, direction: str, semaphore: asyncio.Semaphore
-) -> str:
+async def _translate_chunk(chunk: str, direction: str, worker: _DocumentWorker) -> str:
     """翻译单个文本块；并发数由信号量统一控制。"""
-    async with semaphore:
+    async with worker.model_slot():
         request = build_translation_request(chunk, direction)
         result = await en_zh_mimo_gateway.complete(request)
         return result.content.strip()
@@ -339,7 +450,7 @@ async def _translate_chunk(
 async def _translate_block(
     block: dict[str, Any],
     direction: str,
-    semaphore: asyncio.Semaphore,
+    worker: _DocumentWorker,
     on_progress: Callable[[], None],
 ) -> None:
     text = block["text"]
@@ -352,7 +463,7 @@ async def _translate_block(
     chunks = _split_text_chunks(text)
     # 同一段落拆出的多个 chunk 也并发翻译，结果按原顺序拼接
     results = await asyncio.gather(
-        *(_translate_chunk(chunk, direction, semaphore) for chunk in chunks),
+        *(_translate_chunk(chunk, direction, worker) for chunk in chunks),
         return_exceptions=True,
     )
     outputs: list[str] = []
@@ -419,17 +530,17 @@ def _batch_blocks(
 async def _translate_batch(
     blocks: list[dict[str, Any]],
     direction: str,
-    semaphore: asyncio.Semaphore,
+    worker: _DocumentWorker,
     on_progress: Callable[[], None],
 ) -> None:
     """一次请求翻译多个段落；失败或返回格式异常时回退为逐段翻译。"""
     if len(blocks) == 1:
-        await _translate_block(blocks[0], direction, semaphore, on_progress)
+        await _translate_block(blocks[0], direction, worker, on_progress)
         return
     texts = [block["text"] for block in blocks]
     translations: list[str] | None = None
     try:
-        async with semaphore:
+        async with worker.model_slot():
             result = await en_zh_mimo_gateway.complete(
                 build_batch_translation_request(texts, direction)
             )
@@ -437,12 +548,16 @@ async def _translate_batch(
     except LlmError:
         translations = None
     if translations is None:
-        await asyncio.gather(
+        results = await asyncio.gather(
             *(
-                _translate_block(block, direction, semaphore, on_progress)
+                _translate_block(block, direction, worker, on_progress)
                 for block in blocks
-            )
+            ),
+            return_exceptions=True,
         )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
         return
     for block, translated in zip(blocks, translations, strict=True):
         block["translated"] = translated.strip()
@@ -467,12 +582,10 @@ def _render_docx_preview(docx_path: Path, out_dir: Path, work_dir: Path) -> int:
 
 
 def _run_document_job(
-    job_dir: Path, source_path: Path, source_name: str, requested_direction: str
+    worker: _DocumentWorker, job_dir: Path, source_path: Path, requested_direction: str
 ) -> None:
     status = _read_status(job_dir)
-    loop = asyncio.new_event_loop()
     try:
-        asyncio.set_event_loop(loop)
         status["phase"] = "converting"
         _write_status(job_dir, status)
 
@@ -523,10 +636,6 @@ def _run_document_job(
                 _write_status(job_dir, status)
                 last_write = now
 
-        semaphore = asyncio.Semaphore(
-            max(1, settings.EN_ZH_TRANSLATE_MIMO_MAX_CONCURRENCY)
-        )
-
         async def translate_all() -> None:
             for block in blocks:
                 block["status"] = "translating"
@@ -543,7 +652,7 @@ def _run_document_job(
             batches = _batch_blocks(blocks)
             results = await asyncio.gather(
                 *(
-                    _translate_batch(batch, direction, semaphore, on_progress)
+                    _translate_batch(batch, direction, worker, on_progress)
                     for batch in batches
                 ),
                 return_exceptions=True,
@@ -552,7 +661,7 @@ def _run_document_job(
                 if isinstance(result, BaseException):
                     raise result
 
-        loop.run_until_complete(translate_all())
+        asyncio.run_coroutine_threadsafe(translate_all(), worker.loop).result()
 
         status["phase"] = "writing"
         _write_status(job_dir, status)
@@ -590,13 +699,28 @@ def _run_document_job(
         logger.exception(f"en-zh translate document job failed: {exc}")
         status.update(status="failed", phase="failed", error="文档翻译失败，请重试")
         _write_status(job_dir, status)
-    finally:
-        with contextlib.suppress(Exception):
-            # 先让流式响应的异步生成器收尾，再关闭当前事件循环的 HTTP 客户端
-            loop.run_until_complete(asyncio.sleep(0))
-            loop.run_until_complete(en_zh_mimo_gateway.shutdown())
-            loop.run_until_complete(asyncio.sleep(0))
-        loop.close()
+
+
+def _run_admitted_job(
+    worker: _DocumentWorker, job_dir: Path, source_path: Path, direction: str
+) -> None:
+    active = worker.slots("active", worker.concurrency)
+    while not worker.stopping.is_set():
+        if active.acquire(timeout=0, fail_when_locked=False) is None:
+            worker.stopping.wait(0.1)
+            continue
+        try:
+            _run_document_job(worker, job_dir, source_path, direction)
+        finally:
+            active.release()
+        return
+    _mark_job_interrupted(job_dir)
+
+
+def _mark_job_interrupted(job_dir: Path) -> None:
+    status = _read_status(job_dir)
+    status.update(status="failed", phase="failed", error="服务已重启，请重新导入")
+    _write_status(job_dir, status)
 
 
 def create_document_job(
@@ -615,56 +739,71 @@ def create_document_job(
             f"文件超过 {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB 上限"
         )
 
-    root = _jobs_root()
-    root.mkdir(parents=True, exist_ok=True)
-    _cleanup_expired(root)
+    worker = _worker
+    if worker is None:
+        raise DocumentJobBusyError("文档翻译服务繁忙，请稍后重试")
+    admission = worker.slots("admitted", worker.capacity)
+    if admission.acquire(timeout=0, fail_when_locked=False) is None:
+        raise DocumentJobBusyError("文档翻译服务繁忙，请稍后重试")
+
     job_id = uuid.uuid4().hex
-    job_dir = root / job_id
-    job_dir.mkdir()
-    input_path = job_dir / f"input{suffix}"
-    shutil.copyfile(source_path, input_path)
-    stem = safe_download_stem(source_name)
-    status: dict[str, Any] = {
-        "job_id": job_id,
-        "user_id": user_id,
-        "status": "running",
-        "phase": "converting",
-        "direction": None,
-        "source_name": source_name,
-        "translated_name": f"{stem}_译文.docx",
-        "original_name": f"{stem}_原文.docx",
-        "blocks": [],
-        "error": "",
-        "created_at": time.time(),
-    }
-    _write_status(job_dir, status)
-    thread = threading.Thread(
-        target=_run_document_job,
-        args=(job_dir, input_path, source_name, normalized_direction),
-        name=f"en-zh-translate-{job_id[:8]}",
-        daemon=True,
-    )
-    thread.start()
-    return _public_status(status)
+    job_dir = _jobs_root() / job_id
+    try:
+        job_dir.mkdir(parents=True)
+        input_path = job_dir / f"input{suffix}"
+        shutil.copyfile(source_path, input_path)
+        stem = safe_download_stem(source_name)
+        status: dict[str, Any] = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "status": "running",
+            "phase": "converting",
+            "direction": None,
+            "source_name": source_name,
+            "translated_name": f"{stem}_译文.docx",
+            "original_name": f"{stem}_原文.docx",
+            "blocks": [],
+            "error": "",
+            "created_at": time.time(),
+        }
+        _write_status(job_dir, status)
+        public_status = _public_status(status)
+        future = worker.executor.submit(
+            _run_admitted_job, worker, job_dir, input_path, normalized_direction
+        )
+    except Exception:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        admission.release()
+        raise
+
+    def release_slot(completed: Future[None]) -> None:
+        try:
+            if completed.cancelled():
+                _mark_job_interrupted(job_dir)
+            elif error := completed.exception():
+                logger.error(f"en-zh translate document worker failed: {error}")
+        finally:
+            admission.release()
+
+    future.add_done_callback(release_slot)
+    return public_status
 
 
 def get_document_job(job_id: str, user_id: int) -> dict[str, Any]:
     job_dir = _job_dir(job_id)
-    if not _status_path(job_dir).is_file():
+    try:
+        status = _read_status(job_dir)
+    except FileNotFoundError as exc:
+        raise DocumentJobNotFoundError(job_id) from exc
+    age = time.time() - float(status.get("updated_at") or 0)
+    if status.get("user_id") != user_id or age >= JOB_TTL_SECONDS:
         raise DocumentJobNotFoundError(job_id)
-    status = _read_status(job_dir)
-    if status.get("user_id") != user_id:
-        raise DocumentJobNotFoundError(job_id)
-    if (
-        status.get("status") == "running"
-        and time.time() - float(status.get("updated_at") or 0) > STALE_RUNNING_SECONDS
-    ):
+    if status.get("status") == "running" and age > STALE_RUNNING_SECONDS:
         status.update(
             status="failed",
             phase="failed",
             error="文档翻译超时或服务已重启，请重新导入",
         )
-        _write_status(job_dir, status)
     return _public_status(status)
 
 

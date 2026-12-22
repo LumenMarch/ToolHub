@@ -12,7 +12,6 @@ import {
 } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import { llmUnavailableReason, useLlmAvailability } from '@/hooks/useLlmStatus'
 import DocumentTranslatePanel from './DocumentTranslatePanel'
 import {
   streamEnZhTranslate,
@@ -55,13 +54,19 @@ const EnZhTranslateTool: React.FC = () => {
   const [copied, setCopied] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const translateTimerRef = useRef<number | null>(null)
 
-  const { data: llmStatus } = useLlmAvailability()
-  const llmBlockedReason = llmUnavailableReason(llmStatus)
+  const clearTranslateTimer = useCallback(() => {
+    if (translateTimerRef.current !== null) {
+      window.clearTimeout(translateTimerRef.current)
+      translateTimerRef.current = null
+    }
+  }, [])
 
   useEffect(
     () => () => {
       abortRef.current?.abort()
+      abortRef.current = null
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     },
     [],
@@ -70,11 +75,12 @@ const EnZhTranslateTool: React.FC = () => {
   const stopTranslation = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
+    setTranslating(false)
   }, [])
 
   const runTranslate = useCallback(
     async (text: string) => {
-      if (!text || llmBlockedReason) return
+      if (!text) return
       if (text.length > MAX_CHARS) {
         setError(`单次最多翻译 ${MAX_CHARS} 个字符，请分段后重试`)
         return
@@ -94,12 +100,15 @@ const EnZhTranslateTool: React.FC = () => {
           text,
           direction,
           signal: controller.signal,
-          onDelta: (delta) => setResult((prev) => prev + delta),
+          onDelta: (delta) => {
+            if (abortRef.current === controller) setResult((prev) => prev + delta)
+          },
         })
+        if (abortRef.current !== controller) return
         setResult(translated.text)
         setMeta(translated)
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (abortRef.current !== controller) return
         setError(errorMessage(err))
       } finally {
         if (abortRef.current === controller) {
@@ -108,34 +117,34 @@ const EnZhTranslateTool: React.FC = () => {
         }
       }
     },
-    [direction, llmBlockedReason, stopTranslation],
+    [direction, stopTranslation],
   )
 
   // 输入或翻译方向变化后自动翻译；500ms 防抖避免每个按键都请求模型
   useEffect(() => {
-    stopTranslation()
     const text = input.trim()
-    if (!text || llmBlockedReason) return
-    const timer = window.setTimeout(() => {
+    if (mode !== 'text' || !text) return
+    translateTimerRef.current = window.setTimeout(() => {
+      translateTimerRef.current = null
       void runTranslate(text)
     }, 500)
-    return () => window.clearTimeout(timer)
-  }, [input, direction, llmBlockedReason, runTranslate, stopTranslation])
+    return clearTranslateTimer
+  }, [mode, input, runTranslate, clearTranslateTimer])
 
   const handleTranslate = () => {
-    const text = input.trim()
-    if (!text || llmBlockedReason) return
-    void runTranslate(text)
+    clearTranslateTimer()
+    if (mode !== 'text' || abortRef.current) return
+    void runTranslate(input.trim())
   }
 
   const handleClear = () => {
+    clearTranslateTimer()
     stopTranslation()
     setInput('')
     setResult('')
     setMeta(null)
     setError('')
     setCopied(false)
-    setTranslating(false)
   }
 
   const handleCopy = async () => {
@@ -150,7 +159,7 @@ const EnZhTranslateTool: React.FC = () => {
     }
   }
 
-  const canTranslate = Boolean(input.trim()) && !translating && !llmBlockedReason
+  const canTranslate = Boolean(input.trim()) && !translating
   const activeDirection = directionLabel(meta?.direction ?? null, direction)
 
   return (
@@ -170,6 +179,7 @@ const EnZhTranslateTool: React.FC = () => {
             size="sm"
             variant={mode === 'document' ? 'default' : 'ghost'}
             onClick={() => {
+              clearTranslateTimer()
               stopTranslation()
               setMode('document')
             }}
@@ -185,8 +195,10 @@ const EnZhTranslateTool: React.FC = () => {
               size="sm"
               variant={direction === option.value ? 'default' : 'ghost'}
               onClick={() => {
+                if (direction === option.value) return
+                clearTranslateTimer()
+                stopTranslation()
                 setDirection(option.value)
-                setTranslating(false)
               }}
             >
               {option.label}
@@ -221,10 +233,10 @@ const EnZhTranslateTool: React.FC = () => {
                 value={input}
                 onChange={(event) => {
                   const next = event.target.value
+                  clearTranslateTimer()
+                  stopTranslation()
                   setInput(next)
-                  setTranslating(false)
                   if (!next.trim()) {
-                    stopTranslation()
                     setResult('')
                     setMeta(null)
                     setError('')
@@ -254,10 +266,7 @@ const EnZhTranslateTool: React.FC = () => {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => {
-                      stopTranslation()
-                      setTranslating(false)
-                    }}
+                    onClick={stopTranslation}
                   >
                     停止
                   </Button>
@@ -315,17 +324,11 @@ const EnZhTranslateTool: React.FC = () => {
           </CardContent>
         </Card>
 
-        {llmBlockedReason ? (
-          <Alert>
-            <AlertDescription>{llmBlockedReason}</AlertDescription>
-          </Alert>
-        ) : null}
-
         {error ? (
           <Alert variant="destructive">
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
               <span>{error}</span>
-              {!translating && input.trim() && !llmBlockedReason ? (
+              {!translating && input.trim() ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -341,7 +344,7 @@ const EnZhTranslateTool: React.FC = () => {
       </div>
 
       <div className={mode === 'document' ? '' : 'hidden'}>
-        <DocumentTranslatePanel direction={direction} llmBlockedReason={llmBlockedReason} />
+        <DocumentTranslatePanel direction={direction} />
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isAxiosError } from 'axios'
 import { Download, FileText } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -35,7 +36,6 @@ const UPLOADING_STATUSES: Record<string, true> = {
 
 interface DocumentTranslatePanelProps {
   direction: BatchDirection
-  llmBlockedReason: string | null
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -50,7 +50,6 @@ const PHASE_LABELS: Record<string, string> = {
 
 const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
   direction,
-  llmBlockedReason,
 }) => {
   const upload = useTusUpload()
   const [file, setFile] = useState<File | null>(null)
@@ -59,6 +58,7 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
   const [starting, setStarting] = useState(false)
   const [downloading, setDownloading] = useState<'translated' | 'original' | null>(null)
   const [error, setError] = useState('')
+  const [pollError, setPollError] = useState('')
 
   const uploading = Boolean(UPLOADING_STATUSES[upload.status])
   const running = job?.status === 'running'
@@ -68,17 +68,32 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
     if (!jobId) return
     let cancelled = false
     let timer: number | null = null
+    let delay = 350
 
     const poll = async () => {
       try {
         const next = await getDocumentJob(jobId)
         if (cancelled) return
         setJob(next)
+        setPollError('')
+        delay = 350
         if (next.status === 'running') {
           timer = window.setTimeout(() => void poll(), 350)
         }
       } catch (err) {
-        if (!cancelled) setError(getApiErrorDetail(err) || '获取文档翻译进度失败')
+        if (cancelled) return
+        const message = getApiErrorDetail(err) || '获取文档翻译进度失败'
+        const status = isAxiosError(err) ? err.response?.status : undefined
+        if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          setJob(null)
+          setJobId(null)
+          setError(message)
+          setPollError('')
+          return
+        }
+        setPollError(`${message}，正在重试…`)
+        delay = Math.min(delay * 2, 5000)
+        timer = window.setTimeout(() => void poll(), delay)
       }
     }
 
@@ -95,6 +110,7 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
     setJob(null)
     setJobId(null)
     setError('')
+    setPollError('')
   }
 
   const handleSelect = async (nextFile: File) => {
@@ -151,12 +167,6 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {llmBlockedReason ? (
-        <Alert>
-          <AlertDescription>{llmBlockedReason}</AlertDescription>
-        </Alert>
-      ) : null}
-
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -178,7 +188,7 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
             onClear={() => {
               if (!busy) resetJob()
             }}
-            disabled={busy || Boolean(llmBlockedReason)}
+            disabled={busy}
           />
 
           {uploading ? (
@@ -230,8 +240,8 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
               {running ? (
                 <p className="text-xs text-muted-foreground">
                   {job.phase === 'rendering'
-                    ? '正在生成原文与译文的 Word 页面预览，完成后将左右并排显示。'
-                    : '全部翻译完成后将在此处左右并排显示原文与译文。'}
+                    ? '正在生成译文页面预览。完成后仅显示译文页面；查看原文请下载原文 Word。'
+                    : '翻译完成后仅显示译文页面；查看原文请下载原文 Word。'}
                 </p>
               ) : null}
               {job.status === 'failed' && job.error ? (
@@ -315,11 +325,11 @@ const DocumentTranslatePanel: React.FC<DocumentTranslatePanelProps> = ({
         </CardContent>
       </Card>
 
-      {error ? (
+      {error || pollError ? (
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>{error}</span>
-            {file && !busy && !llmBlockedReason ? (
+            <span>{error || pollError}</span>
+            {file && !busy ? (
               <Button
                 type="button"
                 variant="outline"
