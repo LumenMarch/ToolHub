@@ -157,8 +157,8 @@ export const TtTimeExtraModules: React.FC<Props> = ({
             if (selectedGroupIdx !== 'all' && selectedGroupIdx !== index) {
               return null;
             }
-            const fromNum = index * 10 + 1;
-            const toNum = index * 10 + chunk.length;
+            const firstStation = chunk[0]?.stationId ?? '';
+            const lastStation = chunk[chunk.length - 1]?.stationId ?? firstStation;
             const isExporting = exportingGroup === index;
 
             const handleExport = async () => {
@@ -174,12 +174,12 @@ export const TtTimeExtraModules: React.FC<Props> = ({
             };
 
             return (
-              <Card key={`station-box-chunk-${fromNum}-${toNum}`}>
+              <Card key={`station-box-chunk-${firstStation}-${lastStation}-${chunk.length}`}>
                 <CardHeader>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <CardTitle>
-                        机台测试时间箱线图（第 {index + 1} 组：Station {fromNum} ~ {toNum}）
+                        机台测试时间箱线图（第 {index + 1} 组：{firstStation}-{lastStation}）
                       </CardTitle>
                       <CardDescription>
                         X 轴为 Station ID，Y 轴为测试时间(S)。绿色实线为平均值，红色实线为

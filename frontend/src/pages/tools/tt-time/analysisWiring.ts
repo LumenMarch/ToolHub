@@ -1,4 +1,4 @@
-import type { AnalysisContext, Bin, Stats } from './lib';
+import type { AnalysisContext, Bin, StationBoxGroup, Stats } from './lib';
 import { buildAnalysisContextFromSummary } from './analysisContextFromSummary';
 
 export type ProcessLike = {
@@ -7,18 +7,25 @@ export type ProcessLike = {
   bins: Bin[];
   percentiles?: { p50: number; p90: number; p95: number; p99: number };
   tail?: { iqrThreshold: number; outlierCount: number; outlierPercent: number };
-  stationBoxGroups?: { stationId: string; count: number }[];
+  stationBoxGroups?: StationBoxGroup[];
 };
 
 export function makeAnalysisContext(
   processData: ProcessLike | null,
   fileName: string,
   station: string,
+  uploadId = '',
+  excludeFail = true,
 ): AnalysisContext | null {
   if (!processData || processData.filteredRows === 0) return null;
+  const groups = (processData.stationBoxGroups ?? []).filter(
+    (g) => station === 'all' || g.stationId === station,
+  );
   return buildAnalysisContextFromSummary({
     fileName,
     stationFilter: station,
+    uploadId,
+    excludeFail,
     totalRows: processData.filteredRows,
     stats: processData.stats,
     bins: processData.bins,
@@ -28,9 +35,23 @@ export function makeAnalysisContext(
       outlierCount: 0,
       outlierPercent: 0,
     },
-    stationCounts: (processData.stationBoxGroups ?? []).map((g) => ({
+    stationCounts: groups.map((g) => ({
       id: g.stationId,
       count: g.count,
+    })),
+    stationStats: groups.map((g) => ({
+      id: g.stationId,
+      count: g.count,
+      mean: g.mean ?? 0,
+      min: g.min,
+      q1: g.q1,
+      median: g.median,
+      q3: g.q3,
+      max: g.max,
+      p95: g.p95 ?? 0,
+      p99: g.p99 ?? 0,
+      longTailCount: g.longTailCount ?? 0,
+      longTailPercent: g.longTailPercent ?? 0,
     })),
   });
 }

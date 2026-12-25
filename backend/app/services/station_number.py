@@ -49,3 +49,17 @@ def format_station_number(station_id: str) -> str:
         return str(int(all_nums[-1]))
 
     return trimmed
+
+
+def station_sort_key(station_id: str) -> tuple[tuple[tuple[int, int | str], ...], str]:
+    """按完整 Station ID 自然排序：先比较前缀，再比较数字段。"""
+    trimmed = str(station_id).strip()
+    parts: list[tuple[int, int | str]] = []
+    for part in re.split(r"(\d+)", trimmed):
+        if not part:
+            continue
+        if part.isdigit():
+            parts.append((1, int(part)))
+        else:
+            parts.append((0, part.casefold()))
+    return tuple(parts), trimmed.casefold()

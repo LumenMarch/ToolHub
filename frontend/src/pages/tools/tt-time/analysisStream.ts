@@ -31,8 +31,13 @@ interface StreamHandlers {
  * 后端只能靠 error 事件把错误码带出来；推流还没开始的非 2xx 则由
  * SseHttpError 归一进同一套 {code, retryable} 契约。
  */
-export async function streamTtTimeAnalysis(
-  context: AnalysisContext,
+export interface TtTimeChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+async function streamAnalysisBody(
+  body: unknown,
   handlers: StreamHandlers = {},
 ): Promise<AnalysisResult> {
   const { onDelta, signal } = handlers;
@@ -43,7 +48,7 @@ export async function streamTtTimeAnalysis(
 
   try {
     await postSse('/tools/tt-time/analyze/stream', {
-      body: context,
+      body,
       signal,
       onEvent: (event) => {
         const data = safeParse(event.data);
@@ -98,6 +103,22 @@ export async function streamTtTimeAnalysis(
     });
   }
   return outcome.result;
+}
+
+export function streamTtTimeAnalysis(
+  context: AnalysisContext,
+  handlers: StreamHandlers = {},
+): Promise<AnalysisResult> {
+  return streamAnalysisBody(context, handlers);
+}
+
+/** 初始分析完成后继续向大模型提问：携带统计上下文、初始结论与历史轮次。 */
+export function streamTtTimeChat(
+  context: AnalysisContext,
+  payload: { advice: string; history: TtTimeChatTurn[]; question: string },
+  handlers: StreamHandlers = {},
+): Promise<AnalysisResult> {
+  return streamAnalysisBody({ ...context, ...payload }, handlers);
 }
 
 /** 推流前 HTTP 错误 → 与流内 error 事件同构的类型化错误。 */

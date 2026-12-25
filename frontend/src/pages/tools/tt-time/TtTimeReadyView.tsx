@@ -1,6 +1,14 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import type { UseMutationResult } from '@tanstack/react-query';
-import { Activity, BoxSelect, Database, GitCompare, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  Activity,
+  ArrowUp,
+  BoxSelect,
+  Database,
+  GitCompare,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -25,6 +33,22 @@ import {
 import { Markdown } from '@/components/ui/markdown';
 import { Spinner } from '@/components/ui/spinner';
 import { LoadingSignal } from '@/components/LoadingSignal';
+import { Bubble, BubbleContent } from '@/components/ui/bubble';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from '@/components/ui/input-group';
+import { Message, MessageContent } from '@/components/ui/message';
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from '@/components/ui/message-scroller';
 import {
   TtHistogramChart,
   TtPercentCurveChart,
@@ -39,6 +63,7 @@ import {
 } from './lib';
 import type { ActiveModule, AnalysisResult, BackendProcessResponse } from './types';
 import { StatItem } from './StatItem';
+import { streamTtTimeChat, type TtTimeChatTurn } from './analysisStream';
 import { TtTimeExtraModules } from './TtTimeExtraModules';
 
 export type TtTimeReadyViewProps = {
@@ -131,6 +156,180 @@ const AdviceFooter: React.FC<{
   );
 };
 
+interface AdviceChatProps {
+  analysisContext: AnalysisContext;
+  advice: string;
+  blocked: boolean;
+}
+
+type AdviceChatTurn = TtTimeChatTurn & { id: number };
+
+/** 初始分析完成后的多轮追问：保留历史对话并持续流式输出回答。 */
+const AdviceChat: React.FC<AdviceChatProps> = ({ analysisContext, advice, blocked }) => {
+  const [turns, setTurns] = useState<AdviceChatTurn[]>([]);
+  const [question, setQuestion] = useState('');
+  const [streaming, setStreaming] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const nextIdRef = useRef(0);
+
+  const makeTurn = (role: TtTimeChatTurn['role'], content: string): AdviceChatTurn => {
+    const id = nextIdRef.current;
+    nextIdRef.current += 1;
+    return { id, role, content };
+  };
+
+  React.useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  const submit = async () => {
+    const q = question.trim();
+    if (!q || pending || blocked) return;
+    setError('');
+    setQuestion('');
+    const prior = turns;
+    setTurns([...prior, makeTurn('user', q)]);
+    setPending(true);
+    setStreaming('');
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const result = await streamTtTimeChat(
+        analysisContext,
+        {
+          advice,
+          history: prior.slice(-10).map(({ role, content }) => ({ role, content })),
+          question: q,
+        },
+        {
+          signal: controller.signal,
+          onDelta: (text) => setStreaming((prev) => prev + text),
+        },
+      );
+      if (controller.signal.aborted) return;
+      const assistantTurn = makeTurn('assistant', result.advice);
+      setTurns((prev) => [...prev, assistantTurn]);
+      setStreaming('');
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setTurns(prior);
+      setQuestion(q);
+      setError(err instanceof Error ? err.message : '追问失败，请重试');
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setPending(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 border-t pt-3">
+      {turns.length > 0 || pending ? (
+        <div className="h-80 min-h-0 overflow-hidden rounded-xl border bg-muted/20">
+          <MessageScrollerProvider autoScroll>
+            <MessageScroller className="h-full">
+              <MessageScrollerViewport>
+                <MessageScrollerContent className="p-3">
+                  {turns.map((turn) =>
+                    turn.role === 'user' ? (
+                      <MessageScrollerItem
+                        key={turn.id}
+                        messageId={String(turn.id)}
+                        scrollAnchor
+                      >
+                        <Message align="end">
+                          <MessageContent>
+                            <Bubble align="end" variant="muted">
+                              <BubbleContent>{turn.content}</BubbleContent>
+                            </Bubble>
+                          </MessageContent>
+                        </Message>
+                      </MessageScrollerItem>
+                    ) : (
+                      <MessageScrollerItem key={turn.id} messageId={String(turn.id)}>
+                        <Message>
+                          <MessageContent className="gap-3">
+                            <Markdown>{turn.content}</Markdown>
+                          </MessageContent>
+                        </Message>
+                      </MessageScrollerItem>
+                    ),
+                  )}
+                  {pending ? (
+                    <MessageScrollerItem messageId="streaming">
+                      <Message>
+                        <MessageContent className="gap-3">
+                          {streaming ? (
+                            <Markdown>{streaming}</Markdown>
+                          ) : (
+                            <p className="flex items-center gap-2 px-3 text-xs text-muted-foreground">
+                              <Spinner className="size-3" />
+                              模型思考中，回答逐字输出…
+                            </p>
+                          )}
+                        </MessageContent>
+                      </Message>
+                    </MessageScrollerItem>
+                  ) : null}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <MessageScrollerButton />
+            </MessageScroller>
+          </MessageScrollerProvider>
+        </div>
+      ) : null}
+
+      {error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+        className="w-full"
+      >
+        <InputGroup>
+          <InputGroupTextarea
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                if (!pending && !blocked && question.trim()) void submit();
+              }
+            }}
+            placeholder="继续向大模型提问，例如：哪台机台异常最多？"
+            aria-label="向大模型追问"
+            maxLength={2000}
+            disabled={pending || blocked}
+            className="min-h-14"
+          />
+          <InputGroupAddon align="block-end" className="pt-1">
+            <InputGroupButton
+              type="submit"
+              variant="default"
+              size="icon-sm"
+              className="ml-auto"
+              disabled={!question.trim() || pending || blocked}
+            >
+              {pending ? <Spinner /> : <ArrowUp />}
+              <span className="sr-only">发送问题</span>
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+      </form>
+    </div>
+  );
+};
+
 interface AdviceCardProps {
   analysisContext: AnalysisContext | null;
   adviceMutation: UseMutationResult<AnalysisResult, Error, AnalysisContext, unknown>;
@@ -148,6 +347,11 @@ const TtTimeAdviceCard: React.FC<AdviceCardProps> = ({
   const adviceError = adviceErrorOf(adviceMutation);
   // 先取完整结果，没结果时用流式片段；这样“正文逐字出现”与“完成后带署名”不冲突
   const renderedAdvice = adviceMutation.data?.advice || streamingAdvice || null;
+  const analysisDone =
+    Boolean(adviceMutation.data?.advice) && !adviceMutation.isPending;
+  const chatKey = analysisContext
+    ? `${analysisContext.fileName}|${analysisContext.stationFilter}|${analysisContext.totalRows}|${adviceMutation.submittedAt}`
+    : '';
 
   return (
     <Card>
@@ -186,6 +390,14 @@ const TtTimeAdviceCard: React.FC<AdviceCardProps> = ({
             基于当前筛选的统计结果调用本地大模型分析。
           </p>
         )}
+        {analysisDone && analysisContext && adviceMutation.data?.advice ? (
+          <AdviceChat
+            key={chatKey}
+            analysisContext={analysisContext}
+            advice={adviceMutation.data.advice}
+            blocked={Boolean(llmBlockedReason)}
+          />
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -215,6 +427,11 @@ export const TtTimeReadyView: React.FC<TtTimeReadyViewProps> = ({
   streamingAdvice,
   llmBlockedReason,
 }) => {
+  const filteredFailCount = Math.max(
+    0,
+    (processData?.totalRows ?? 0) - (processData?.filteredRows ?? 0),
+  );
+
   return (
     <div className="flex w-full min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-4 shadow-xs">
@@ -254,8 +471,8 @@ export const TtTimeReadyView: React.FC<TtTimeReadyViewProps> = ({
           </label>
         </div>
         <div className="text-xs text-muted-foreground">
-          当前已过滤样本量：
-          <span className="font-semibold text-foreground">{processData?.filteredRows ?? 0}</span> 条
+          当前已过滤 Fail 样本数：
+          <span className="font-semibold text-foreground">{filteredFailCount}</span> 条
         </div>
       </div>
 

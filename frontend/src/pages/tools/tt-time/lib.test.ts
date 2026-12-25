@@ -177,7 +177,7 @@ ST02,2024-05-01 10:00:00,2024-05-01 10:00:25,FAIL
   });
 
   describe('computeStationBoxGroups 排序', () => {
-    it('按照提取出的纯数字从小到大严格数值升序排序', () => {
+    it('按完整 Station ID 自然排序，同一前缀内按数字升序', () => {
       const rows = [
         { stationId: 'FLDG_FQ3-4FT-01B_15_HILO1', tt: 200 },
         { stationId: 'FLDG_FQ3-4FT-01B_2_HILO1', tt: 190 },
@@ -186,7 +186,7 @@ ST02,2024-05-01 10:00:00,2024-05-01 10:00:25,FAIL
         { stationId: 'FLDG_FQ3-4FT-01B_10_HILO1', tt: 195 },
       ];
       const groups = computeStationBoxGroups(rows);
-      // 机台号顺序必须为: 1, 2, 10, 15, 48
+      // 先按前缀分组（如 01B 全部排完再排 02B），同前缀内按机台号数值升序
       const numericNames = groups.map((g) => formatStationNumericName(g.stationId));
       expect(numericNames).toEqual(['1', '2', '10', '15', '48']);
     });

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -40,7 +41,8 @@ from app.schemas.tt_time import (
 )
 from app.services.audit import log_action
 from app.services.llm import LlmError, LlmResult, llm_gateway
-from app.services.tt_time.prompt import build_analysis_request
+from app.services.tt_time.aggregation import aggregate_for_question
+from app.services.tt_time.prompt import build_analysis_request, build_chat_request
 from app.services.tt_time.service import (
     TtTimeValidationError,
     calculate_tt_summary,
@@ -179,6 +181,11 @@ def process_tt_time(
                 whiskerLow=g.whisker_low,
                 whiskerHigh=g.whisker_high,
                 outliers=g.outliers,
+                mean=g.mean,
+                p95=g.p95,
+                p99=g.p99,
+                longTailCount=g.long_tail_count,
+                longTailPercent=g.long_tail_percent,
             )
             for g in summary.station_box_groups
         ],
@@ -207,6 +214,7 @@ def _audit_analyze(
     *,
     ok: bool,
     rows: int,
+    action: str = "tool.tt_time.analyze",
     error: LlmError | None = None,
     result: LlmResult | None = None,
 ) -> None:
@@ -231,7 +239,7 @@ def _audit_analyze(
         db,
         request=request,
         user=user,
-        action="tool.tt_time.analyze",
+        action=action,
         target_type="tool",
         target_id="tt-time",
         detail=detail,
@@ -244,6 +252,7 @@ def _audit_analyze_detached(
     *,
     ok: bool,
     rows: int,
+    action: str = "tool.tt_time.analyze",
     error: LlmError | None = None,
     result: LlmResult | None = None,
 ) -> None:
@@ -256,9 +265,67 @@ def _audit_analyze_detached(
 
     db = SessionLocal()
     try:
-        _audit_analyze(db, request, user, ok=ok, rows=rows, error=error, result=result)
+        _audit_analyze(
+            db,
+            request,
+            user,
+            ok=ok,
+            rows=rows,
+            action=action,
+            error=error,
+            result=result,
+        )
     finally:
         db.close()
+
+
+async def _build_llm_request(
+    req: TtTimeAnalyzeRequest, current_user: User
+) -> tuple[Any, str]:
+    """根据是否带 question 选择初始分析或追问请求。
+
+    追问时由后端按问题加载上传文件并聚合分组，只把聚合结果交给大模型，
+    不发送原始明细。
+    """
+    data = req.model_dump()
+    if req.question is None:
+        return build_analysis_request(data), "tool.tt_time.analyze"
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="请输入追问内容")
+
+    if req.uploadId:
+        try:
+            path, filename = await asyncio.to_thread(
+                _get_owned_file_path, req.uploadId, current_user.id
+            )
+            df = await asyncio.to_thread(load_tt_dataframe, path, filename)
+
+            def attach_aggregations() -> None:
+                # 历史用户问题也按相同数据/筛选重建聚合文本，使每一轮请求的
+                # 历史消息与上一轮实际发送内容完全一致，服务端前缀缓存才能命中。
+                for turn in data.get("history") or []:
+                    if (
+                        isinstance(turn, dict)
+                        and turn.get("role") == "user"
+                        and str(turn.get("content") or "").strip()
+                    ):
+                        turn["aggregation"] = aggregate_for_question(
+                            df,
+                            str(turn["content"]),
+                            station_filter=req.stationFilter,
+                            exclude_fail=req.excludeFail,
+                        )
+                data["aggregation"] = aggregate_for_question(
+                    df,
+                    req.question or "",
+                    station_filter=req.stationFilter,
+                    exclude_fail=req.excludeFail,
+                )
+
+            await asyncio.to_thread(attach_aggregations)
+        except Exception as exc:  # noqa: BLE001 - 聚合失败仍可用前端统计上下文继续回答
+            logger.warning("tt-time question aggregation skipped: {}", exc)
+    return build_chat_request(data), "tool.tt_time.chat"
 
 
 @router.post("/analyze", response_model=TtTimeAnalyzeResponse)
@@ -278,19 +345,31 @@ async def analyze_tt_time(
     if req.totalRows <= 0:
         raise HTTPException(status_code=400, detail="当前筛选下没有可分析的数据")
 
-    llm_request = build_analysis_request(req.model_dump())
+    llm_request, action = await _build_llm_request(req, current_user)
     started = time.monotonic()
     try:
         result = await llm_gateway.complete(llm_request)
     except LlmError as exc:
         _audit_analyze(
-            db, request, current_user, ok=False, rows=req.totalRows, error=exc
+            db,
+            request,
+            current_user,
+            ok=False,
+            rows=req.totalRows,
+            action=action,
+            error=exc,
         )
         raise exc.to_http_exception() from exc
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     _audit_analyze(
-        db, request, current_user, ok=True, rows=req.totalRows, result=result
+        db,
+        request,
+        current_user,
+        ok=True,
+        rows=req.totalRows,
+        action=action,
+        result=result,
     )
     logger.info(
         "tt-time analyze ok: rows={} cached={} provider={} elapsed={}ms",
@@ -322,7 +401,7 @@ async def analyze_tt_time_stream(
     if req.totalRows <= 0:
         raise HTTPException(status_code=400, detail="当前筛选下没有可分析的数据")
 
-    llm_request = build_analysis_request(req.model_dump())
+    llm_request, action = await _build_llm_request(req, current_user)
 
     async def events() -> AsyncIterator[dict[str, str]]:
         started = time.monotonic()
@@ -344,6 +423,7 @@ async def analyze_tt_time_stream(
                     current_user,
                     ok=True,
                     rows=req.totalRows,
+                    action=action,
                     result=result,
                 )
                 yield {
@@ -360,7 +440,12 @@ async def analyze_tt_time_stream(
                 }
         except LlmError as exc:
             _audit_analyze_detached(
-                request, current_user, ok=False, rows=req.totalRows, error=exc
+                request,
+                current_user,
+                ok=False,
+                rows=req.totalRows,
+                action=action,
+                error=exc,
             )
             yield {
                 "event": "error",

@@ -332,8 +332,8 @@ const TtTimeTool: React.FC = () => {
 
   // 使用后端真实 mean/percentiles/tail，绝不从五数总结伪造 tts
   const analysisContext: AnalysisContext | null = useMemo(
-    () => makeAnalysisContext(processData, fileName, station),
-    [processData, fileName, station],
+    () => makeAnalysisContext(processData, fileName, station, currentUploadId, excludeFail),
+    [processData, fileName, station, currentUploadId, excludeFail],
   );
 
   const adviceMutation = useMutation({

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,11 @@ export const StationComparisonTable: React.FC<StationComparisonTableProps> = ({
   className = '',
 }) => {
   const tableData = useMemo(() => buildStationComparisonTable(groups), [groups]);
+  const [hoveredStation, setHoveredStation] = useState<{
+    station: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   // 导出表格为 Excel 文件
   const handleExportExcel = () => {
@@ -76,8 +81,17 @@ export const StationComparisonTable: React.FC<StationComparisonTableProps> = ({
                 {tableData.stations.map((station) => (
                   <th
                     key={`th-${station}`}
-                    title={`原始机台: ${station}`}
+                    aria-label={`站点 ${station}`}
                     className="sticky top-0 z-10 min-w-[48px] border-b border-r border-border/80 bg-muted px-2 py-2 font-semibold text-foreground last:border-r-0"
+                    onMouseEnter={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setHoveredStation({
+                        station,
+                        x: rect.left + rect.width / 2,
+                        y: rect.top - 6,
+                      });
+                    }}
+                    onMouseLeave={() => setHoveredStation(null)}
                   >
                     {formatStationNumericName(station)}
                   </th>
@@ -115,6 +129,15 @@ export const StationComparisonTable: React.FC<StationComparisonTableProps> = ({
           </table>
         </div>
       </div>
+      {hoveredStation ? (
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+          style={{ left: hoveredStation.x, top: hoveredStation.y }}
+        >
+          {hoveredStation.station}
+        </div>
+      ) : null}
     </div>
   );
 };
