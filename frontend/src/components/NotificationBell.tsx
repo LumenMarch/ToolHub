@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Bell } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -46,6 +47,7 @@ function formatRelativeTime(iso: string) {
 }
 
 export function NotificationBell() {
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const listQuery = useNotifications(20)
   const unreadQuery = useUnreadCount()
@@ -81,6 +83,14 @@ export function NotificationBell() {
         toast.error('标记已读失败')
       },
     })
+  }
+
+  const handleNotificationClick = (notification: Notification) => {
+    handleRead(notification)
+    if (notification.type === 'feedback.reply') {
+      setOpen(false)
+      navigate('/account')
+    }
   }
 
   const handleMarkAll = () => {
@@ -147,7 +157,7 @@ export function NotificationBell() {
                   <li key={notification.id}>
                     <button
                       type="button"
-                      onClick={() => handleRead(notification)}
+                      onClick={() => handleNotificationClick(notification)}
                       className={cn(
                         'flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-muted/50',
                         isUnread && 'bg-muted/40',

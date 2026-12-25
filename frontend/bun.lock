@@ -20,6 +20,7 @@
         "echarts": "^6.1.0",
         "fflate": "^0.8.3",
         "hash-wasm": "^4.12.0",
+        "html-to-image": "^2.3.5",
         "lucide-react": "^1.28.0",
         "papaparse": "^5.6.0",
         "radix-ui": "^1.6.7",
@@ -937,6 +938,8 @@
     "hermes-parser": ["hermes-parser@0.25.1", "", { "dependencies": { "hermes-estree": "0.25.1" } }, "sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA=="],
 
     "hono": ["hono@4.13.5", "", {}, "sha512-O6+/eCYRkzzzy0rPWwKLiGBR1nFuUPZynnwjxN1MBA62NNqbT0wQEzQyK2gSO5yDIDB336sXQleAhOHrzlYyKw=="],
+
+    "html-to-image": ["html-to-image@2.3.5", "", {}, "sha512-tu3wuiJuIF3NWxzHmS41K1Ba1d31nMZDrscolIockQ4Ex0xiA7GTJQofUDnppz8IQSGxrLnBITN3Na3ToMNCxA=="],
 
     "html-url-attributes": ["html-url-attributes@3.0.1", "", {}, "sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ=="],
 

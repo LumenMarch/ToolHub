@@ -111,3 +111,15 @@ def user_pending_event(*, user_id: int) -> dict[str, Any]:
         "user_id": user_id,
         "at": _at(),
     }
+
+
+def notification_created_event(
+    *, user_id: int, notification_type: str
+) -> dict[str, Any]:
+    """站内通知已创建（定向推送；客户端失效通知查询）。"""
+    return {
+        "type": "notification.created",
+        "user_id": user_id,
+        "notification_type": notification_type,
+        "at": _at(),
+    }

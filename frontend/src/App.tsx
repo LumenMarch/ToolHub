@@ -22,6 +22,8 @@ const SuspendFallback = () => (
   </div>
 )
 
+const Account = lazy(() => import('./pages/Account'))
+const Feedback = lazy(() => import('./pages/Feedback'))
 const AdminDashboard = lazy(() => import('./pages/admin/Dashboard'))
 const AdminUsers = lazy(() => import('./pages/admin/Users'))
 const AdminAudit = lazy(() => import('./pages/admin/Audit'))
@@ -51,6 +53,22 @@ function App() {
                 />
                 <Route element={<Layout />}>
                   <Route path="/" element={<Dashboard />} />
+                  <Route
+                    path="/account"
+                    element={
+                      <Suspense fallback={<SuspendFallback />}>
+                        <Account />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/feedback"
+                    element={
+                      <Suspense fallback={<SuspendFallback />}>
+                        <Feedback />
+                      </Suspense>
+                    }
+                  />
                   <Route element={<ToolGuard />}>
                     {toolsConfig.map((tool) => {
                       const routePath =

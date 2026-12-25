@@ -2,6 +2,8 @@
 
 
 FROM oven/bun:1 AS frontend
+ARG GIT_COMMIT=""
+ENV VITE_BUILD_COMMIT=${GIT_COMMIT}
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/bun.lock ./
 RUN bun install --frozen-lockfile

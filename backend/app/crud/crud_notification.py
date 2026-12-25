@@ -68,7 +68,10 @@ def get_notifications(
     unread_only: bool = False,
 ) -> tuple[list[Notification], int]:
     """当前用户通知列表（创建时间倒序），返回 (items, total)。"""
-    query = select(Notification).where(Notification.user_id == user_id)
+    query = select(Notification).where(
+        Notification.user_id == user_id,
+        Notification.type != "feedback.reply.self",
+    )
     if unread_only:
         query = query.where(Notification.read_at.is_(None))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -85,6 +88,7 @@ def get_unread_notification_count(db: Session, user_id: int) -> int:
         .where(
             Notification.user_id == user_id,
             Notification.read_at.is_(None),
+            Notification.type != "feedback.reply.self",
         )
     )
 
