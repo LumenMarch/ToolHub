@@ -6,6 +6,7 @@ import math
 
 import polars as pl
 
+from app.services.station_number import station_sort_key
 from app.services.tt_time.models import (
     CdfPoint,
     HistogramBin,
@@ -55,16 +56,9 @@ def calculate_tt_summary(
             | (pl.col("status") == "")
         )
 
-    # 2. 机台列表 (按纯数字升序排序)
+    # 2. 机台列表 (按完整 Station ID 自然排序，同前缀内数字升序)
     unique_stations = current_df["stationId"].unique().to_list()
-
-    def _station_sort_key(s: str) -> tuple[int, int | str]:
-        num_str = format_station_number(s)
-        if num_str.isdigit():
-            return (0, int(num_str))
-        return (1, s)
-
-    unique_stations.sort(key=_station_sort_key)
+    unique_stations.sort(key=station_sort_key)
 
     # 3. 按机台筛选
     if station_filter != "all":
@@ -217,6 +211,11 @@ def calculate_tt_summary(
         st_med = round(_percentile(st_tts, 0.5), 1)
         st_q3 = round(_percentile(st_tts, 0.75), 1)
         st_iqr = round(st_q3 - st_q1, 1)
+        st_mean = round(sum(st_tts) / n_st, 3)
+        st_p95 = round(_percentile(st_tts, 0.95), 1)
+        st_p99 = round(_percentile(st_tts, 0.99), 1)
+        long_tail_count = sum(1 for v in st_tts if v > iqr_threshold)
+        long_tail_percent = round(long_tail_count / n_st * 100.0, 1)
 
         f_low = st_q1 - 1.5 * st_iqr
         f_high = st_q3 + 1.5 * st_iqr
@@ -242,6 +241,11 @@ def calculate_tt_summary(
                 whisker_low=round(w_low, 1),
                 whisker_high=round(w_high, 1),
                 outliers=outliers[:100],  # 限制离群点数，避免前端渲染过载
+                mean=st_mean,
+                p95=st_p95,
+                p99=st_p99,
+                long_tail_count=long_tail_count,
+                long_tail_percent=long_tail_percent,
             )
         )
 

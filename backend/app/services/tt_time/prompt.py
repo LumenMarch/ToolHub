@@ -75,12 +75,36 @@ def build_analysis_prompt(data: dict[str, Any]) -> str:
             f"{oc} 条（占比 {op:.1f}%）。"
         )
 
+    station_lines: list[str] = []
+    station_stats = data.get("stationStats") or []
+    if isinstance(station_stats, list) and station_stats:
+        station_lines.append(
+            f"\n【分机台统计（超阈值异常数 = TT > 全工站长尾阈值 {_fmt(thr)} 秒）】"
+        )
+        for item in station_stats:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("id") or "").strip()
+            if not sid:
+                continue
+            station_lines.append(
+                f"- {sid}：样本 {int(item.get('count') or 0)} 条；"
+                f"均值 {_fmt(item.get('mean'))} 秒；"
+                f"Q1/中值/Q3 = {_fmt(item.get('q1'))}/"
+                f"{_fmt(item.get('median'))}/{_fmt(item.get('q3'))} 秒；"
+                f"P95/P99 = {_fmt(item.get('p95'))}/{_fmt(item.get('p99'))} 秒；"
+                f"最大 {_fmt(item.get('max'))} 秒；"
+                f"超阈值异常 {int(item.get('longTailCount') or 0)} 条"
+                f"（{_fmt(item.get('longTailPercent'))}%）"
+            )
+
     return (
         "你是一名工厂数据分析专家，擅长基于测试时间统计指标给出严谨、简洁的诊断。"
         f"\n请基于以下统计结果，对【{file_label}】（机台：{station_desc}）"
         "的测试时间(TT)进行概览分析：\n\n"
         + "\n".join(lines)
         + extra
+        + ("\n" + "\n".join(station_lines) if station_lines else "")
         + "\n\n【业务场景（重要，据此归因）】\n"
         "这是工厂测试工站的多机台测试场景：一个测试工站内有多台测试机（机台）并行执行"
         "单条测试。TT = EndTime - StartTime，是单条测试在某台测试机上的纯测试时间（秒），"
@@ -108,7 +132,10 @@ def build_analysis_prompt(data: dict[str, Any]) -> str:
         "测试程序（某测试步骤耗时、重复测试、程序分支卡滞），结合“长尾阈值、异常占比、"
         "最大值”给出 1~2 条可执行动作；若分布正常，写“无显著异常，无需干预”。\n"
         "【铁律】只能引用上面实际出现的数字；禁止编造任何数值、百分比或区间；"
-        "不提及数据里没有的指标（单机台耗时、规格、良率）。"
+        "不提及数据里没有的指标（如规格、良率）。\n"
+        "【分机台回答规则】上面已给出分机台统计时，涉及“哪台机台异常最多/测试时间最长/"
+        "机台排序/分机台对比”等问题必须直接依据分机台统计表计算并给出具体 Station ID，"
+        "禁止声称没有提供分机台数据；若分机台统计为空才说明当前筛选下无分机台数据。"
     )
 
 
@@ -120,6 +147,12 @@ SYSTEM_PROMPT = (
 )
 
 
+def _build_system_prompt(data: dict[str, Any]) -> str:
+    """固定系统提示词 + 当前文件名，避免换文件时复用旧文件的缓存前缀。"""
+    file_label = str(data.get("fileName") or "").strip() or "当前数据"
+    return f"{SYSTEM_PROMPT}\n当前分析文件：{file_label}"
+
+
 def build_analysis_request(data: dict[str, Any]) -> LlmRequest:
     """把统计结构组装成一次网关补全请求。
 
@@ -127,8 +160,108 @@ def build_analysis_request(data: dict[str, Any]) -> LlmRequest:
     """
     return LlmRequest(
         messages=(
-            ChatMessage("system", SYSTEM_PROMPT),
+            ChatMessage("system", _build_system_prompt(data)),
             ChatMessage("user", build_analysis_prompt(data)),
         ),
         source="tt-time",
     )
+
+
+def _format_aggregation(aggregation: Any) -> str:
+    """把后端按问题聚合的分组结果转成紧凑表格，只给聚合值不给原始明细。"""
+    if not isinstance(aggregation, dict):
+        return ""
+    rows = aggregation.get("rows") or []
+    if not isinstance(rows, list) or not rows:
+        return ""
+    dims = [str(d) for d in (aggregation.get("groupBy") or [])]
+    sort_by = str(aggregation.get("sortBy") or "")
+    threshold = aggregation.get("threshold")
+    total_groups = int(aggregation.get("totalGroups") or len(rows))
+    lines = [
+        "【后端按问题聚合的分组结果（基于原始上传数据，按当前筛选条件计算）】",
+        (
+            f"- 分组维度：{', '.join(dims)}；全工站长尾阈值：{_fmt(threshold)} 秒；"
+            f"共 {total_groups} 组；按 {sort_by} 降序；仅含聚合值。"
+        ),
+    ]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        parts = [f"{dim}={row.get(dim, '')}" for dim in dims]
+        parts.extend(
+            [
+                f"样本={int(row.get('count') or 0)}",
+                f"均值={_fmt(row.get('mean'))}s",
+                f"中值={_fmt(row.get('median'))}s",
+                f"Q1={_fmt(row.get('q1'))}s",
+                f"Q3={_fmt(row.get('q3'))}s",
+                f"P95={_fmt(row.get('p95'))}s",
+                f"P99={_fmt(row.get('p99'))}s",
+                f"最小={_fmt(row.get('min'))}s",
+                f"最大={_fmt(row.get('max'))}s",
+                f"总耗时={_fmt(row.get('total'))}s",
+                f"超阈值异常={int(row.get('longTailCount') or 0)}条"
+                f"（{_fmt(row.get('longTailPercent'))}%）",
+            ]
+        )
+        lines.append("- " + "；".join(parts))
+    if total_groups > len(rows):
+        lines.append(
+            f"- 其余 {total_groups - len(rows)} 组未列出，已按 {sort_by} 截取前 {len(rows)} 组。"
+        )
+    lines.append(
+        "以上聚合结果已由后端从原始数据计算；涉及机台/状态排序时直接据此回答，"
+        "不要再声称未提供分机台数据。"
+    )
+    return "\n".join(lines)
+
+
+def _chat_user_content(question: str, aggregation: Any) -> str:
+    """构造追问用户消息；历史轮次复用时必须生成与当时完全一致的内容。"""
+    aggregation_text = _format_aggregation(aggregation)
+    if aggregation_text:
+        return (
+            aggregation_text
+            + "\n\n请基于以上聚合结果回答我的追问，仍然只依据已有数字，"
+            "无法从数据确认的内容请明确说明：\n" + question
+        )
+    return (
+        "请继续回答我的追问，仍然只依据上面的统计数字和已有分析，"
+        f"无法从数据确认的内容请明确说明：\n{question}"
+    )
+
+
+def build_chat_request(data: dict[str, Any]) -> LlmRequest:
+    """在初始分析后组装追问请求：统计上下文 + 初始结论 + 历史对话 + 新问题。"""
+    messages: list[ChatMessage] = [
+        ChatMessage("system", _build_system_prompt(data)),
+        ChatMessage("user", build_analysis_prompt(data)),
+    ]
+    advice = str(data.get("advice") or "").strip()
+    if advice:
+        messages.append(ChatMessage("assistant", advice))
+
+    history = data.get("history") or []
+    for turn in history:
+        if not isinstance(turn, dict):
+            continue
+        role = turn.get("role")
+        content = str(turn.get("content") or "").strip()
+        if role == "user" and content:
+            # 用当时同一套聚合结果重建用户消息，保持多轮请求前缀完全一致，
+            # 这样服务端的前缀缓存（KV cache）才能命中。
+            messages.append(
+                ChatMessage(
+                    "user",
+                    _chat_user_content(content, turn.get("aggregation")),
+                )
+            )
+        elif role == "assistant" and content:
+            messages.append(ChatMessage("assistant", content))
+
+    question = str(data.get("question") or "").strip()
+    messages.append(
+        ChatMessage("user", _chat_user_content(question, data.get("aggregation")))
+    )
+    return LlmRequest(messages=tuple(messages), source="tt-time")

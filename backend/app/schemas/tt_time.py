@@ -1,5 +1,7 @@
 """tt-time 分析建议与高速计算接口模型。"""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -38,17 +40,59 @@ class TtTimeTail(BaseModel):
     outlierPercent: float = 0
 
 
+class TtTimeStationStat(BaseModel):
+    """传给 LLM 的单机台统计（用于机台排序与异常定位）。"""
+
+    id: str
+    count: int = 0
+    mean: float = 0.0
+    min: float = 0.0
+    q1: float = 0.0
+    median: float = 0.0
+    q3: float = 0.0
+    max: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
+    longTailCount: int = 0
+    longTailPercent: float = 0.0
+
+
+class TtTimeChatTurn(BaseModel):
+    """初始分析后的追问对话轮次。"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class TtTimeAnalyzeRequest(BaseModel):
-    """分析请求：前端在当前筛选下算好的统计结构。"""
+    """分析请求：前端在当前筛选下算好的统计结构；可选带追问继续对话。"""
 
     fileName: str = Field(default="", description="源文件名")
     stationFilter: str = Field(default="all", description="当前筛选机台，all 表示全部")
+    uploadId: str = Field(default="", max_length=128, description="当前上传文件 ID")
+    excludeFail: bool = Field(default=True, description="是否过滤不良品")
     totalRows: int = Field(default=0, ge=0, description="当前筛选下的样本条数")
     stats: TtTimeStats = Field(default_factory=TtTimeStats)
     distribution: list[TtTimeBin] = Field(default_factory=list)
     percentiles: dict[str, float] = Field(default_factory=dict)
     tail: TtTimeTail = Field(default_factory=TtTimeTail)
     stations: list[TtTimeStationCount] = Field(default_factory=list)
+    stationStats: list[TtTimeStationStat] = Field(default_factory=list, max_length=200)
+    advice: str = Field(
+        default="",
+        max_length=20000,
+        description="初始分析结论，追问时作为助手上下文",
+    )
+    history: list[TtTimeChatTurn] = Field(
+        default_factory=list,
+        max_length=12,
+        description="之前的追问对话（不含当前问题）",
+    )
+    question: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="追问内容；为空表示执行初始分析",
+    )
 
 
 class TtTimeAnalyzeResponse(BaseModel):
@@ -91,6 +135,11 @@ class StationBoxGroupModel(BaseModel):
     whiskerLow: float
     whiskerHigh: float
     outliers: list[float]
+    mean: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
+    longTailCount: int = 0
+    longTailPercent: float = 0.0
 
 
 class StationComparisonRowModel(BaseModel):

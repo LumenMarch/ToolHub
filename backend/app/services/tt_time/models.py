@@ -56,6 +56,11 @@ class StationBoxGroup:
     whisker_low: float
     whisker_high: float
     outliers: list[float]
+    mean: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
+    long_tail_count: int = 0
+    long_tail_percent: float = 0.0
 
 
 @dataclass(frozen=True)

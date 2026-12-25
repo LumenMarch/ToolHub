@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
 import { BarChart, BoxplotChart, LineChart, ScatterChart } from 'echarts/charts';
 import {
@@ -591,6 +591,19 @@ const exportSvgChartToPng = async (
   }
 };
 
+interface StationLabelHit {
+  index: number;
+  x: number;
+  y: number;
+  fullName: string;
+}
+
+interface HoveredStationLabel {
+  x: number;
+  y: number;
+  fullName: string;
+}
+
 /** 单个 10 机台箱线图组件（支持导出 PNG） */
 export const TtStationBoxPlotChart = forwardRef<
   StationBoxPlotHandle,
@@ -598,14 +611,50 @@ export const TtStationBoxPlotChart = forwardRef<
 >(({ groups, lockdownTT, className }, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const syncLabelHitsRef = useRef<() => void>(() => {});
+  const [labelHits, setLabelHits] = useState<StationLabelHit[]>([]);
+  const [hoveredLabel, setHoveredLabel] = useState<HoveredStationLabel | null>(null);
   const { resolvedTheme } = useTheme();
   const p = resolvedTheme === 'dark' ? DARK : LIGHT;
+
+  // 根据 ECharts 的类目坐标计算 X 轴编号的命中区域，用于悬浮显示机台全名
+  const syncLabelHits = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart || groups.length === 0) {
+      setLabelHits([]);
+      setHoveredLabel(null);
+      return;
+    }
+    const { min: yMin } = computeStationYAxisRange(groups, lockdownTT);
+    const axisY = chart.convertToPixel({ yAxisIndex: 0 }, yMin);
+    if (typeof axisY !== 'number' || !Number.isFinite(axisY)) return;
+    const hits = groups
+      .map((g, index) => {
+        const x = chart.convertToPixel({ xAxisIndex: 0 }, index);
+        if (typeof x !== 'number' || !Number.isFinite(x)) return null;
+        return { index, x, y: axisY + 6, fullName: g.stationId };
+      })
+      .filter((hit): hit is StationLabelHit => hit !== null);
+    setLabelHits(hits);
+    setHoveredLabel((current) => {
+      if (!current) return null;
+      const hit = hits.find((item) => item.fullName === current.fullName);
+      return hit ? { ...current, x: hit.x, y: hit.y } : null;
+    });
+  }, [groups, lockdownTT]);
+
+  useEffect(() => {
+    syncLabelHitsRef.current = syncLabelHits;
+  }, [syncLabelHits]);
 
   useEffect(() => {
     if (!containerRef.current) return;
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'svg' });
     chartRef.current = chart;
-    const handleResize = () => chart.resize();
+    const handleResize = () => {
+      chart.resize();
+      requestAnimationFrame(() => syncLabelHitsRef.current());
+    };
     window.addEventListener('resize', handleResize);
     const observer = new ResizeObserver(handleResize);
     observer.observe(containerRef.current);
@@ -619,8 +668,13 @@ export const TtStationBoxPlotChart = forwardRef<
 
   useEffect(() => {
     const option = buildStationBoxPlotOption(groups, lockdownTT, p);
-    if (option) chartRef.current?.setOption(option, true);
-  }, [groups, lockdownTT, p]);
+    if (option) {
+      chartRef.current?.setOption(option, true);
+    } else {
+      chartRef.current?.clear();
+    }
+    requestAnimationFrame(() => syncLabelHits());
+  }, [groups, lockdownTT, p, syncLabelHits]);
 
   useImperativeHandle(ref, () => ({
     exportPng: async (baseName: string) => {
@@ -630,13 +684,61 @@ export const TtStationBoxPlotChart = forwardRef<
 
   return (
     <div
-      ref={containerRef}
-      className={className}
+      className={`relative ${className ?? ''}`}
       style={{
         width: '100%',
         height: 'clamp(420px, calc(100vh - 240px), 640px)',
       }}
-    />
+    >
+      <div ref={containerRef} className="h-full w-full" />
+      {labelHits.length > 0 ? (
+        <div className="pointer-events-none absolute inset-0">
+          {labelHits.map((hit) => (
+            <div
+              key={hit.index}
+              aria-label={`Station ${hit.fullName}`}
+              style={{
+                position: 'absolute',
+                left: hit.x,
+                top: hit.y,
+                width: 34,
+                height: 24,
+                transform: 'translateX(-50%)',
+                pointerEvents: 'auto',
+              }}
+              onMouseEnter={() =>
+                setHoveredLabel({ x: hit.x, y: hit.y, fullName: hit.fullName })
+              }
+              onMouseLeave={() => setHoveredLabel(null)}
+            />
+          ))}
+          {hoveredLabel ? (
+            <div
+              role="tooltip"
+              style={{
+                position: 'absolute',
+                left: hoveredLabel.x,
+                top: hoveredLabel.y - 6,
+                transform: 'translate(-50%, -100%)',
+                padding: '4px 8px',
+                borderRadius: 4,
+                border: `1px solid ${p.border}`,
+                background: p.card,
+                color: p.foreground,
+                fontSize: 12,
+                lineHeight: 1.4,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+                zIndex: 10,
+                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.12)',
+              }}
+            >
+              {hoveredLabel.fullName}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 });
 

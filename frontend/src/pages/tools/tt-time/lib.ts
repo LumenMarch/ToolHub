@@ -63,6 +63,11 @@ export interface StationBoxGroup {
   whiskerLow: number;
   whiskerHigh: number;
   outliers: number[];
+  mean?: number;
+  p95?: number;
+  p99?: number;
+  longTailCount?: number;
+  longTailPercent?: number;
 }
 
 export interface StationYAxisRange {
@@ -106,22 +111,11 @@ export const computeStationBoxGroups = (
   for (const r of rows) {
     (stationMap[r.stationId] ||= []).push(r.tt);
   }
-  const sortedStations = Object.keys(stationMap).sort((a, b) => {
-    const numStrA = formatStationNumericName(a);
-    const numStrB = formatStationNumericName(b);
-    const numA = parseInt(numStrA, 10);
-    const numB = parseInt(numStrB, 10);
-    const isNumA = Number.isFinite(numA) && /^\d+$/.test(numStrA);
-    const isNumB = Number.isFinite(numB) && /^\d+$/.test(numStrB);
-
-    if (isNumA && isNumB && numA !== numB) {
-      return numA - numB;
-    }
-    if (isNumA && !isNumB) return -1;
-    if (!isNumA && isNumB) return 1;
-
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-  });
+  // 先按完整 Station ID 自然排序，保证同一前缀（如 01B）的机台排完后再进入下一前缀（如 02B），
+  // 同一前缀内再按数字段升序排列（如 2 排在 10 前面）。
+  const sortedStations = Object.keys(stationMap).sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
+  );
 
   const groups: StationBoxGroup[] = [];
   for (const stationId of sortedStations) {
@@ -338,6 +332,22 @@ export interface AnalysisStationCount {
   count: number;
 }
 
+/** 传给 LLM 的分机台统计：用于回答机台排序、异常最多等问题。 */
+export interface AnalysisStationStat {
+  id: string;
+  count: number;
+  mean: number;
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  p95: number;
+  p99: number;
+  longTailCount: number;
+  longTailPercent: number;
+}
+
 /**
  * 发送给后端做 LLM 分析的结构化上下文。
  * 只含统计结果与关键百分位，不含原始 CSV 数据。
@@ -345,6 +355,8 @@ export interface AnalysisStationCount {
 export interface AnalysisContext {
   fileName: string;
   stationFilter: string;
+  uploadId: string;
+  excludeFail: boolean;
   totalRows: number;
   stats: Stats & { mean: number };
   distribution: { label: string; count: number; percent: number }[];
@@ -356,6 +368,8 @@ export interface AnalysisContext {
     outlierPercent: number;
   };
   stations: AnalysisStationCount[];
+  /** 分机台统计（阈值异常数按全工站长尾阈值统计） */
+  stationStats: AnalysisStationStat[];
 }
 
 export const formatStationNumericName = formatStationNumber;
