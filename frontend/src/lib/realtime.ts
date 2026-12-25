@@ -10,6 +10,7 @@ export type RealtimeEventType =
   | 'llm_config.updated'
   | 'permissions.updated'
   | 'session.revoked'
+  | 'notification.created'
   | 'pong';
 
 export interface RealtimeEvent {

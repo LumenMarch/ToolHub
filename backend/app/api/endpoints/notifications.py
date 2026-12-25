@@ -18,6 +18,7 @@ from app.crud.crud_notification import (
 )
 from app.models.user import User
 from app.schemas.notification import NotificationResponse
+from app.services.feedback_sync import sync_feedback_reply_notifications
 
 router = APIRouter()
 
@@ -40,6 +41,7 @@ def list_notifications(
     current_user: User = Depends(get_current_user),
 ):
     """当前用户通知列表（创建时间倒序），payload 已解析为对象。"""
+    sync_feedback_reply_notifications(db, current_user)
     items, total = get_notifications(
         db,
         user_id=int(current_user.id),
@@ -56,6 +58,7 @@ def unread_count(
     current_user: User = Depends(get_current_user),
 ):
     """当前用户未读通知数（前端刷新计数用）。"""
+    sync_feedback_reply_notifications(db, current_user)
     return {"count": get_unread_notification_count(db, int(current_user.id))}
 
 

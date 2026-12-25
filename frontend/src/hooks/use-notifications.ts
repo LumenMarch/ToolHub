@@ -18,6 +18,7 @@ const NOTIFICATION_EVENT_TYPES = new Set([
   'user.status.updated',
   'job.terminal',
   'user.pending',
+  'notification.created',
 ])
 
 /**
@@ -33,6 +34,9 @@ export function useNotificationsRealtimeInvalidation() {
       if (NOTIFICATION_EVENT_TYPES.has(event.type)) {
         void queryClient.invalidateQueries({ queryKey: notificationsQueryKey })
       }
+      if (event.type === 'notification.created') {
+        void queryClient.invalidateQueries({ queryKey: ['feedback-mine'] })
+      }
     })
   }, [queryClient])
 }
@@ -44,6 +48,7 @@ export function useNotifications(limit = 20) {
     queryKey: [...notificationsQueryKey, { limit }],
     queryFn: () => api.listNotifications({ skip: 0, limit }),
     staleTime: 30 * 1000,
+    refetchInterval: 30 * 1000,
   })
 }
 
@@ -54,6 +59,7 @@ export function useUnreadCount() {
     queryKey: notificationsUnreadKey,
     queryFn: () => api.getUnreadCount(),
     staleTime: 15 * 1000,
+    refetchInterval: 30 * 1000,
   })
 }
 

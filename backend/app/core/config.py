@@ -83,6 +83,13 @@ class Settings(BaseSettings):
     AUTH_COOKIE_NAME: str = "toolhub_session"
     # 生产强制 Secure cookie；本地 HTTP 开发用 AUTH_COOKIE_SECURE=false 覆盖。
     AUTH_COOKIE_SECURE: bool = True
+    # 反馈提交上游（HWTE 服务 toolhub 应用）；由后端代理避免浏览器跨域限制
+    FEEDBACK_UPSTREAM_URL: str = (
+        "http://10.64.222.164:9999/api/v1/apps/toolhub/feedback"
+    )
+    FEEDBACK_UPSTREAM_TOKEN: str = ""
+    FEEDBACK_TIMEOUT_SECONDS: float = Field(default=20.0, gt=0)
+
     # 允许跨域/发起登录会话请求的浏览器 Origin（逗号分隔）；同源请求始终允许
     CORS_ALLOWED_ORIGINS: str = (
         "http://localhost:5173,http://localhost:5174,http://localhost:5175"

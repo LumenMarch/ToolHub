@@ -136,6 +136,13 @@ class UserResponse(UserBase):
         return []
 
 
+class PasswordChangeRequest(BaseModel):
+    """当前用户自助修改密码。"""
+
+    current_password: str
+    new_password: PasswordField
+
+
 class Token(BaseModel):
     access_token: str
     token_type: str

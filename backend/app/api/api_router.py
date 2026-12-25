@@ -14,6 +14,7 @@ from app.api.endpoints import (
     box_plot,
     cpk_charts,
     en_zh_translate,
+    feedback,
     format_convert,
     image_to_pdf,
     llm,
@@ -41,6 +42,9 @@ api_router.include_router(realtime.router, prefix="/realtime", tags=["realtime"]
 api_router.include_router(
     notifications.router, prefix="/notifications", tags=["notifications"]
 )
+
+# 反馈提交（登录即可，后端代理到 HWTE toolhub 应用）
+api_router.include_router(feedback.router, prefix="/feedback", tags=["feedback"])
 
 # Register Tool endpoints dynamically
 # To add a new tool, import its router and include it here
