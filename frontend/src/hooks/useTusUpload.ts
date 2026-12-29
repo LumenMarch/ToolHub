@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as tus from 'tus-js-client';
 import api from '../api/axios';
+import { apiUrl } from '../lib/base-path';
 import { calculateFileDigest } from '../lib/fileDigest';
 
 interface UseTusUploadOptions {
@@ -58,7 +59,7 @@ interface UploadFileOptions {
   ) => void;
 }
 
-const DEFAULT_ENDPOINT = '/api/v1/upload/tus';
+const DEFAULT_ENDPOINT = apiUrl('/upload/tus');
 const DEFAULT_CHUNK_SIZE = 5 * 1024 * 1024; // 5MB
 
 /** 进度节流窗口：百分比未变且距上次上报不足该时长时跳过，避免大文件下高频 setState。 */

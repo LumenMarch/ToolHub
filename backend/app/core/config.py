@@ -66,6 +66,38 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "ToolHub API"
     API_V1_STR: str = "/api/v1"
 
+    # 对外公开的子路径前缀：本服务被反代挂到其它站点之下（例如 hwte-server 的
+    # Caddy `handle_path /tool/*`）时设为 "/tool"。留空或 "/" 表示独立部署在根路径。
+    # 只影响「返回给浏览器的 URL / Cookie 作用域」，不影响后端自身路由
+    # （反代已剥掉前缀再转发到本服务）。
+    PUBLIC_BASE_PATH: str = ""
+
+    @field_validator("PUBLIC_BASE_PATH", mode="before")
+    @classmethod
+    def _normalize_public_base_path(cls, v: object) -> str:
+        """归一化子路径："" / "/" → ""；"tool" / "/tool/" → "/tool"。
+
+        含空格或 ".." 的值直接拒绝，避免拼出可越权的 URL 与 Cookie 作用域。
+        """
+        if v is None:
+            return ""
+        if not isinstance(v, str):
+            raise ValueError("PUBLIC_BASE_PATH 必须是字符串")
+        raw = v.strip()
+        if raw in {"", "/"}:
+            return ""
+        if " " in raw or ".." in raw:
+            raise ValueError(f"PUBLIC_BASE_PATH 非法: {v!r}")
+        normalized = "/" + raw.strip("/")
+        if normalized == "/":
+            return ""
+        return normalized
+
+    @property
+    def public_api_prefix(self) -> str:
+        """带部署前缀的 API 前缀：根部署 "/api/v1"，子路径部署 "/tool/api/v1"。"""
+        return f"{self.PUBLIC_BASE_PATH}{self.API_V1_STR}"
+
     # SECURITY WARNING: keep the secret key used in production secret!
     # 为空（未配置环境变量且仓库根 .env 无值）时由 _load_or_create_secret_key
     # 自动生成 256 位随机密钥并持久化到仓库根 .env。
@@ -83,12 +115,19 @@ class Settings(BaseSettings):
     AUTH_COOKIE_NAME: str = "toolhub_session"
     # 生产强制 Secure cookie；本地 HTTP 开发用 AUTH_COOKIE_SECURE=false 覆盖。
     AUTH_COOKIE_SECURE: bool = True
-    # 反馈提交上游（HWTE 服务 toolhub 应用）；由后端代理避免浏览器跨域限制
-    FEEDBACK_UPSTREAM_URL: str = (
-        "http://10.64.222.164:9999/api/v1/apps/toolhub/feedback"
-    )
+    # 反馈提交上游（HWTE 服务 toolhub 应用）；由后端代理避免浏览器跨域限制。
+    # 无内置地址，从环境变量 / .env 的 FEEDBACK_UPSTREAM_URL 读取。
+    FEEDBACK_UPSTREAM_URL: str = ""
     FEEDBACK_UPSTREAM_TOKEN: str = ""
     FEEDBACK_TIMEOUT_SECONDS: float = Field(default=20.0, gt=0)
+
+    # ===== hwte-server 内部集成（/api/v1/internal/hwte/*）=====
+    # 共享 HMAC 密钥：hwte-server 的 ToolHub 插件用它签名内部调用
+    # （X-HWTE-Timestamp / X-HWTE-Signature）。留空 = 内部端点整体 503，
+    # 未接入 hwte-server 的部署不受影响。
+    HWTE_INTERNAL_SECRET: str = ""
+    # 时间戳容忍窗口（秒）：超出即视为重放并拒绝。
+    HWTE_INTERNAL_MAX_SKEW_SECONDS: int = Field(default=300, ge=10)
 
     # 允许跨域/发起登录会话请求的浏览器 Origin（逗号分隔）；同源请求始终允许
     CORS_ALLOWED_ORIGINS: str = (

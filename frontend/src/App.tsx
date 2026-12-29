@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Suspense, lazy } from 'react'
 
+import { ROUTER_BASENAME } from './lib/base-path'
 import { AuthProvider } from './components/AuthProvider'
 import { ThemeProvider } from './components/ThemeProvider'
 import { LoadingSignal } from './components/LoadingSignal'
@@ -36,7 +37,7 @@ function App() {
   return (
     <ThemeProvider>
       <TooltipProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={ROUTER_BASENAME}>
           <AuthProvider>
             <Toaster position="bottom-right" />
             <Routes>

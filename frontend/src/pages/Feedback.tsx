@@ -110,6 +110,20 @@ const MAX_ATTACHMENTS = 3;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
+/**
+ * 反馈工单的 module 字段：能归到具体工具就填工具 id（工单可按工具筛选）。
+ * 任何反馈类型（含「应用反馈」）都要求选择工具，因此只要有选中的工具就保留其 id，
+ * 让「应用反馈」也能按工具筛选；反馈类型已由 category='improvement' 与
+ * diagnostics.feedbackType='app' 表达。仅未选工具时归到 'general'。
+ *
+ * selectedTool 直接来自 toolsConfig / useVisibleTools，前端不再维护工具白名单：
+ * hwte-server 接受任意动态的 module slug，并通过内部概览接口
+ * （GET /api/v1/internal/hwte/summary 的 tools 字段）自动同步工具目录。
+ */
+function resolveFeedbackModule(tool: { id: string } | null): string {
+  return tool?.id?.trim() || 'general';
+}
+
 function createRequestId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return crypto.randomUUID();
@@ -644,7 +658,7 @@ export default function Feedback() {
         : `${feedbackType.label} - ${selectedTool.name}`;
       const payload = {
         category: CATEGORY_BY_TYPE[feedbackType.value],
-        module: 'tools',
+        module: resolveFeedbackModule(selectedTool),
         severity: 'normal',
         title: titleSource.slice(0, 120),
         body: detail.trim(),

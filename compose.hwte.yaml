@@ -1,0 +1,69 @@
+# 与 hwte-server 同机部署时的 override：不修改独立部署用的 compose.yaml，
+# 用叠加方式把 ToolHub 挂到 hwte-server 宿主 Caddy 的 /tool/ 之下。
+#
+# 用法：
+#   docker compose -f compose.yaml -f compose.hwte.yaml up -d --build
+#
+# 约定：
+# - Caddy 用 `handle_path /tool/*` 把 /tool/xxx 剥成 /xxx 转发到 toolhub-api:8000，
+#   因此后端路由仍是 /api/v1/*，只有「返回给浏览器的 URL / Cookie」带 /tool 前缀
+#   （PUBLIC_BASE_PATH）与前端构建 base（VITE_BASE_PATH）。
+# - api 不再对外暴露 8000，只绑定宿主机回环地址，公开流量一律走 Caddy。
+# - 通过外部网络 hwte_default 与 hwte-server 互访（hwte-server 侧用
+#   http://toolhub-api:8000，ToolHub 侧用 http://hwte-server:9999）。
+
+services:
+  migrate:
+    build:
+      args:
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/tool/}
+    environment:
+      PUBLIC_BASE_PATH: ${PUBLIC_BASE_PATH:-/tool}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      FEEDBACK_UPSTREAM_URL: ${FEEDBACK_UPSTREAM_URL:-http://hwte-server:9999/api/v1/apps/toolhub/feedback}
+      FEEDBACK_UPSTREAM_TOKEN: ${FEEDBACK_UPSTREAM_TOKEN:-}
+      HWTE_INTERNAL_SECRET: ${HWTE_INTERNAL_SECRET:-}
+
+  api:
+    build:
+      args:
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/tool/}
+    environment:
+      PUBLIC_BASE_PATH: ${PUBLIC_BASE_PATH:-/tool}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      FEEDBACK_UPSTREAM_URL: ${FEEDBACK_UPSTREAM_URL:-http://hwte-server:9999/api/v1/apps/toolhub/feedback}
+      FEEDBACK_UPSTREAM_TOKEN: ${FEEDBACK_UPSTREAM_TOKEN:-}
+      HWTE_INTERNAL_SECRET: ${HWTE_INTERNAL_SECRET:-}
+    # 只在宿主机回环上开一个端口给 Caddy 反代；compose.yaml 里的 8000 公网映射作废
+    ports: !override
+      - "127.0.0.1:${TOOLHUB_PORT:-18000}:8000"
+    networks:
+      default: {}
+      hwte:
+        aliases:
+          - toolhub-api
+
+  worker:
+    build:
+      args:
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/tool/}
+    environment:
+      PUBLIC_BASE_PATH: ${PUBLIC_BASE_PATH:-/tool}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      FEEDBACK_UPSTREAM_URL: ${FEEDBACK_UPSTREAM_URL:-http://hwte-server:9999/api/v1/apps/toolhub/feedback}
+      FEEDBACK_UPSTREAM_TOKEN: ${FEEDBACK_UPSTREAM_TOKEN:-}
+      HWTE_INTERNAL_SECRET: ${HWTE_INTERNAL_SECRET:-}
+    networks:
+      default: {}
+      hwte:
+        aliases:
+          - toolhub-worker
+
+networks:
+  # hwte-server 的 compose 网络（其 compose 项目名为 hwte 时默认网络即 hwte_default）
+  hwte:
+    external: true
+    name: ${HWTE_NETWORK:-hwte_default}

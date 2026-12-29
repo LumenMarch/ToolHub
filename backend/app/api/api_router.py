@@ -17,6 +17,7 @@ from app.api.endpoints import (
     feedback,
     format_convert,
     image_to_pdf,
+    internal_hwte,
     llm,
     notifications,
     qrcode_tools,
@@ -86,6 +87,11 @@ api_router.include_router(
 
 # 工具元数据（已登录用户可读，主控台用）
 api_router.include_router(tools_meta.router, prefix="/tools-meta", tags=["tools_meta"])
+
+# hwte-server 内部集成（HMAC 认证的服务间调用，不走用户会话）
+api_router.include_router(
+    internal_hwte.router, prefix="/internal/hwte", tags=["internal_hwte"]
+)
 
 # 模型服务状态（登录即可，工具页据此门控「生成建议」按钮）
 api_router.include_router(llm.router, prefix="/llm", tags=["llm"])

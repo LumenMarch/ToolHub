@@ -13,34 +13,42 @@ from app.models.role import Role
 from app.models.tool_meta import ToolMeta
 from app.models.user import USER_STATUS_APPROVED, User
 
-# 每个工具一条 tool:<id>:use（id 与前端 tools.ts 的 toolsConfig 完全一致）：
+# 工具目录的唯一真相源：工具 id + 默认显示名，与前端 src/config/tools.ts 的
+# toolsConfig 一一对应（同名同序）。权限 codename、工具 id 集合与 hwte 内部
+# 概览下发的工具清单都由它派生，新增工具只需在这里加一行。
+TOOL_CATALOG: tuple[tuple[str, str], ...] = (
+    ("qrcode", "二维码生成"),
+    ("asset-comparison", "资产核对"),
+    ("attendance-organizer", "出勤资料整理"),
+    ("atlas-merge", "AtlasLog Merge"),
+    ("cpk-charts", "OPP"),
+    ("en-zh-translate", "英汉互译"),
+    ("image-to-pdf", "图片转 PDF"),
+    ("box-plot", "箱线图"),
+    ("tt-time", "测试时间分析"),
+    ("retest-rate", "重测率统计"),
+    ("format-convert", "格式转换"),
+)
+
+# 工具 id → 默认显示名（ToolMeta.custom_name 为空时的兜底名称）
+TOOL_DEFAULT_NAMES = dict(TOOL_CATALOG)
+
+TOOL_PERMISSION_PREFIX = "tool:"
+TOOL_PERMISSION_SUFFIX = ":use"
+
+# 每个工具一条 tool:<id>:use（由 TOOL_CATALOG 派生）：
 # 细粒度授权后，工具使用权限不再由粗粒度的 tool:use 控制。
-# 该列表是工具目录的唯一真相源：铺量播种（run_seed）、存量库补齐
-# （migrate_per_tool_permissions）与已下线工具残留清理
-# （migrate_retired_tools）都以它为准。
+# 铺量播种（run_seed）、存量库补齐（migrate_per_tool_permissions）
+# 与已下线工具残留清理（migrate_retired_tools）都以它为准。
 TOOL_PERMISSIONS = [
-    ("tool:qrcode:use", "使用二维码生成工具"),
-    ("tool:asset-comparison:use", "使用资产核对工具"),
-    ("tool:attendance-organizer:use", "使用出勤资料整理工具"),
-    ("tool:atlas-merge:use", "使用AtlasLog Merge工具"),
-    ("tool:cpk-charts:use", "使用OPP工具"),
-    ("tool:en-zh-translate:use", "使用英汉互译工具"),
-    ("tool:image-to-pdf:use", "使用图片转PDF工具"),
-    ("tool:box-plot:use", "使用箱线图工具"),
-    ("tool:tt-time:use", "使用测试时间分析工具"),
-    ("tool:retest-rate:use", "使用重测率统计工具"),
-    ("tool:format-convert:use", "使用格式转换工具"),
+    (f"{TOOL_PERMISSION_PREFIX}{tool_id}{TOOL_PERMISSION_SUFFIX}", f"使用{name}工具")
+    for tool_id, name in TOOL_CATALOG
 ]
 
 TOOL_PERMISSION_CODENAMES = [codename for codename, _ in TOOL_PERMISSIONS]
 
-TOOL_PERMISSION_PREFIX = "tool:"
-TOOL_PERMISSION_SUFFIX = ":use"
-# 工具 id 由权限 codename 派生，与前端 toolsConfig 的 id 一致
-TOOL_IDS = [
-    codename[len(TOOL_PERMISSION_PREFIX) : -len(TOOL_PERMISSION_SUFFIX)]
-    for codename in TOOL_PERMISSION_CODENAMES
-]
+# 工具 id 与 TOOL_CATALOG / 前端 toolsConfig 的 id 一致
+TOOL_IDS = [tool_id for tool_id, _ in TOOL_CATALOG]
 
 PERMISSIONS = [
     ("user:read", "查看用户列表与详情"),

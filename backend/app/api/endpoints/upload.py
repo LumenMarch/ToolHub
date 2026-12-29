@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.auth import require_any_tool_permission
+from app.core.config import settings
 from app.core.constants import MAX_UPLOAD_BYTES
 from app.models.user import User
 from app.services.task_artifacts import ContentDigest
@@ -162,7 +163,8 @@ async def tus_create(
         raise HTTPException(status_code=429, detail=str(exc)) from exc
 
     headers = {
-        "Location": f"/api/v1/upload/tus/{upload_id}",
+        # 前缀由部署子路径决定（根部署 /api/v1，子路径部署如 /tool/api/v1）
+        "Location": f"{settings.public_api_prefix}/upload/tus/{upload_id}",
         "Tus-Resumable": "1.0.0",
     }
     return Response(status_code=201, headers=headers)

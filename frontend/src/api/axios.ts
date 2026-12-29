@@ -1,7 +1,9 @@
 import axios from 'axios';
+import { apiUrl } from '@/lib/base-path';
 
 const api = axios.create({
-  baseURL: '/api/v1',
+  // 部署子路径随之变化：根部署 "/api/v1"、子路径部署 "/tool/api/v1"
+  baseURL: apiUrl(''),
   withCredentials: true,
   // 刻意不设全局 timeout：attendance / retest-rate 是同步阻塞端点
   // （backend/app/api/endpoints/attendance.py、retest_rate.py），大文件分析

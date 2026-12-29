@@ -2,7 +2,9 @@
 <html lang="zh-CN" data-density="compact">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- favicon 路径跟随 Vite base（%BASE_URL%），子路径部署会自动带上前缀；
+         写成相对路径会在 /admin/users 这类深层路由上解析成 /admin/favicon.svg。 -->
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />

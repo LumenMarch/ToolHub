@@ -5,14 +5,16 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime
 from typing import Any
 
+from cachetools import TTLCache
 from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.crud.crud_notification import create_notifications
+from app.crud.crud_notification import create_notifications_idempotent
 from app.models.notification import Notification
 from app.models.user import User
 from app.services.feedback_client import (
@@ -25,10 +27,41 @@ from app.services.realtime.hub import realtime_hub
 # 同一用户短时间内不重复请求远端，避免通知列表 / 未读计数并发打爆上游。
 SYNC_MIN_INTERVAL_SECONDS = 15.0
 _sync_lock = threading.Lock()
-_last_sync: dict[int, float] = {}
+
+# 按用户的串行锁：force 事件与轮询可能并发进入同一用户，串行后后到者能看到
+# 先到者写入的通知，再由 _existing_reply_ids 去重，重复通知不会出现。
+# 锁按 user_id 取模分片到固定数量的条带上（进程内锁表有界，用户再多也不增长）；
+# 极少数不同用户落到同一分片只会多等一次同步，不影响正确性。
+USER_LOCK_STRIPE_COUNT = 64
+_USER_LOCK_STRIPES: tuple[threading.Lock, ...] = tuple(
+    threading.Lock() for _ in range(USER_LOCK_STRIPE_COUNT)
+)
+
+# 最近一次同步时间：TTLCache 自带容量上限与 TTL 淘汰，用户量再大也不会无界增长，
+# 过期条目在访问时自动失效（等价于「超过节流窗口即可重新同步」）。
+SYNC_CACHE_MAXSIZE = 2048
+_last_sync: TTLCache[int, float] = TTLCache(
+    maxsize=SYNC_CACHE_MAXSIZE,
+    ttl=SYNC_MIN_INTERVAL_SECONDS,
+    timer=time.monotonic,
+)
+
+
+def _user_sync_lock(user_id: int) -> threading.Lock:
+    """取用户所在分片的串行锁（固定条带，不会按用户新建锁对象）。"""
+    return _USER_LOCK_STRIPES[user_id % USER_LOCK_STRIPE_COUNT]
+
+
+def feedback_reply_dedupe_key(reply_id: str) -> str:
+    """反馈回复通知的幂等键：同一用户的同一回复只允许一条通知。"""
+    return f"feedback.reply:{reply_id}"
 
 
 def _existing_reply_ids(db: Session, user_id: int) -> set[str]:
+    """已通知过的 reply_id 集合：按 payload 解析，历史行（dedupe_key 为空）同样命中。
+
+    只做插入前的快速预筛；跨 worker 的漏网重复由数据库部分唯一索引兜底。
+    """
     rows = db.scalars(
         select(Notification).where(
             Notification.user_id == user_id,
@@ -84,6 +117,7 @@ def _build_notification_entries(
                     "user_id": user_id,
                     "type": "feedback.reply",
                     "title": title,
+                    "dedupe_key": feedback_reply_dedupe_key(reply_id),
                     "payload": {
                         "ticket_id": ticket_id,
                         "reply_id": reply_id,
@@ -106,30 +140,49 @@ def mark_feedback_reply_seen(
     ticket_id: str,
     reply_id: str,
 ) -> None:
-    """记录用户自己刚提交的回复，避免后续同步误提醒给自己。"""
-    from datetime import datetime
+    """记录用户自己刚提交的回复，避免后续同步误提醒给自己。
 
-    marker = Notification(
-        user_id=user_id,
-        type="feedback.reply.self",
-        title="",
-        payload=json.dumps(
-            {"ticket_id": ticket_id, "reply_id": reply_id},
-            ensure_ascii=False,
-        ),
-        read_at=datetime.utcnow(),
+    走幂等写入：同一 (user_id, reply_id) 重复标记（含并发重复提交）只落一行，
+    不会因唯一索引冲突抛 IntegrityError。
+    """
+    create_notifications_idempotent(
+        db,
+        [
+            {
+                "user_id": user_id,
+                "type": "feedback.reply.self",
+                "title": "",
+                "dedupe_key": feedback_reply_dedupe_key(reply_id),
+                "payload": {"ticket_id": ticket_id, "reply_id": reply_id},
+                "read_at": datetime.utcnow(),
+            }
+        ],
     )
-    db.add(marker)
-    db.commit()
 
 
-def sync_feedback_reply_notifications(db: Session, user: User) -> int:
-    """把远端反馈的新回复同步成站内通知；返回新建通知条数。"""
+def sync_feedback_reply_notifications(
+    db: Session, user: User, *, force: bool = False
+) -> int:
+    """把远端反馈的新回复同步成站内通知；返回新建通知条数。
+
+    force=True 时跳过 SYNC_MIN_INTERVAL_SECONDS 节流（供 hwte-server 的实时
+    事件端点调用，回复后立即推送）；仍会刷新 _last_sync，并把「同一用户」
+    整个同步过程串行化，因此重复事件不会写出重复通知。
+
+    跨 worker 的重复由数据库部分唯一索引兜底（见 create_notifications_idempotent）：
+    只有真正插入了新行的那次调用才推送实时事件。
+    """
+    with _user_sync_lock(int(user.id)):
+        return _sync_feedback_reply_notifications(db, user, force=force)
+
+
+def _sync_feedback_reply_notifications(db: Session, user: User, *, force: bool) -> int:
+    """同步主体：节流判定 + 拉取远端 + 去重落库 + 实时推送。"""
     user_id = int(user.id)
     now = time.monotonic()
     with _sync_lock:
         last = _last_sync.get(user_id)
-        if last is not None and now - last < SYNC_MIN_INTERVAL_SECONDS:
+        if not force and last is not None and now - last < SYNC_MIN_INTERVAL_SECONDS:
             return 0
         _last_sync[user_id] = now
 
@@ -158,9 +211,13 @@ def sync_feedback_reply_notifications(db: Session, user: User) -> int:
         return 0
 
     try:
-        create_notifications(db, entries)
+        inserted = create_notifications_idempotent(db, entries)
     except Exception:
         logger.exception("写入反馈回复通知失败 user_id={}", user_id)
+        return 0
+
+    if inserted <= 0:
+        # 另一个 worker 抢先写入（或历史数据已覆盖）：不重复推送实时事件
         return 0
 
     realtime_hub.publish(
@@ -170,4 +227,4 @@ def sync_feedback_reply_notifications(db: Session, user: User) -> int:
         ),
         user_id=user_id,
     )
-    return len(entries)
+    return inserted

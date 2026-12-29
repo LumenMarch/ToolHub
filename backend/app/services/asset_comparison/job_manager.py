@@ -1557,8 +1557,10 @@ class AssetComparisonJobManager:
         for key, artifact in artifacts.items():
             view = dict(artifact)
             if view.get("status") == "ready":
+                # 前端直接把这个地址塞进 <a href> 下载，必须带部署子路径前缀
                 view["downloadUrl"] = (
-                    f"/api/v1/tools/asset/jobs/{job.id}/artifacts/{key}"
+                    f"{settings.public_api_prefix}/tools/asset/jobs/{job.id}"
+                    f"/artifacts/{key}"
                 )
             artifact_views[key] = view
 
