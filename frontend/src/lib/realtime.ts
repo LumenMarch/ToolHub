@@ -3,6 +3,8 @@
  * 事件仅作通知：收到后由订阅方再 REST 拉取详情。
  */
 
+import { wsUrl } from './base-path';
+
 export type RealtimeEventType =
   | 'job.updated'
   | 'job.terminal'
@@ -28,17 +30,12 @@ export type RealtimeListener = (event: RealtimeEvent) => void;
 
 type ConnectionState = 'idle' | 'connecting' | 'open' | 'closed';
 
-const WS_PATH = '/api/v1/realtime/ws';
+const WS_PATH = '/realtime/ws';
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 30000;
 const PING_INTERVAL_MS = 25000;
 /** WebSocket 通用的 Policy Violation 关闭码：后端用它表示认证失败，网关断连也会用它。 */
 const WS_POLICY_VIOLATION = 1008;
-
-function buildWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}${WS_PATH}`;
-}
 
 class RealtimeClient {
   private socket: WebSocket | null = null;
@@ -133,7 +130,7 @@ class RealtimeClient {
     let socket: WebSocket;
     try {
       // 同源 + Cookie：浏览器自动携带 toolhub_session
-      socket = new WebSocket(buildWsUrl());
+      socket = new WebSocket(wsUrl(WS_PATH));
     } catch {
       this.scheduleReconnect();
       return;

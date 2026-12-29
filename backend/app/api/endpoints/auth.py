@@ -129,6 +129,9 @@ def _assert_trusted_session_origin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="拒绝跨站登录请求")
     candidate = f"{parsed.scheme}://{parsed.netloc}".lower()
     host = request.headers.get("host", "")
+    # 只比 scheme + host：反代（如 hwte-server 的 Caddy，/tool/*）会保留 Host，
+    # 浏览器 Origin 也是同一个 host，因此 http://<lan-ip>:9999/tool 下同源判定
+    # 照常成立；子路径本身不参与比较。
     same_origin = f"{request.url.scheme}://{host}".lower() if host else ""
     allowed = {
         origin.strip().rstrip("/").lower()
@@ -144,7 +147,9 @@ def _set_session_cookie(response: Response, access_token: str) -> None:
         key=settings.AUTH_COOKIE_NAME,
         value=access_token,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        path=settings.API_V1_STR,
+        # 子路径部署时 Cookie 作用域带上前缀（如 /tool/api/v1），
+        # 与宿主站点（hwte-server）的 Cookie 完全隔离
+        path=settings.public_api_prefix,
         secure=settings.AUTH_COOKIE_SECURE,
         httponly=True,
         samesite="strict",
@@ -307,7 +312,7 @@ def logout_session(
     _revoke_current_session(request, db)
     response.delete_cookie(
         key=settings.AUTH_COOKIE_NAME,
-        path=settings.API_V1_STR,
+        path=settings.public_api_prefix,
         secure=settings.AUTH_COOKIE_SECURE,
         httponly=True,
         samesite="strict",

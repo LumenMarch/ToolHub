@@ -6,6 +6,7 @@
 import * as tus from 'tus-js-client';
 
 import api from '@/api/axios';
+import { apiUrl } from '@/lib/base-path';
 import {
   analyzeColumn,
   analyzeAccumulatedLimit,
@@ -60,7 +61,7 @@ interface CpkParseResponse {
   unit_row: number | null;
 }
 
-const TUS_ENDPOINT = '/api/v1/upload/tus';
+const TUS_ENDPOINT = apiUrl('/upload/tus');
 const CHUNK_SIZE = 5 * 1024 * 1024;
 
 export interface UploadHooks {

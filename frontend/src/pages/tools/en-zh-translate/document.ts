@@ -1,4 +1,5 @@
 import api from '@/api/axios'
+import { apiUrl } from '@/lib/base-path'
 
 export type BatchDirection = 'auto' | 'en-zh' | 'zh-en'
 
@@ -81,5 +82,7 @@ export function documentPreviewUrl(
   kind: 'original' | 'translated',
   page: number,
 ): string {
-  return `/api/v1/tools/en-zh-translate/document/jobs/${jobId}/preview/${kind}/${page}`
+  return apiUrl(
+    `/tools/en-zh-translate/document/jobs/${jobId}/preview/${kind}/${page}`,
+  )
 }

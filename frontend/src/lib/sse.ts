@@ -9,6 +9,8 @@
  * 因此不读 localStorage 里的 token。
  */
 
+import { apiUrl } from './base-path';
+
 export interface SseEvent {
   event: string;
   data: string;
@@ -58,7 +60,7 @@ function notifyAuthFailure(status: number): void {
 export async function postSse(path: string, options: PostSseOptions): Promise<void> {
   const { body, signal, onEvent } = options;
 
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(body),
