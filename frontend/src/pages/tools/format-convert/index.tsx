@@ -114,6 +114,9 @@ const FormatConvert: React.FC = () => {
     downloading,
     message,
   } = convert
+  const maxMb = Math.round(
+    (formatsQuery.data?.max_bytes ?? 500 * 1024 * 1024) / (1024 * 1024),
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -124,7 +127,7 @@ const FormatConvert: React.FC = () => {
             <FileDropZone
               id="format-convert-file"
               label="选择或拖入文件"
-              description="Word / Excel / PPT / PDF / Markdown 等常用格式，最大 100 MB"
+              description={`Word / Excel / PPT / PDF / Markdown 等常用格式，最大 ${maxMb} MB`}
               accept={ACCEPT}
               file={file}
               disabled={busy}

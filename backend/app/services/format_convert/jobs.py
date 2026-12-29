@@ -25,6 +25,7 @@ STALE_RUNNING_SECONDS = 600
 
 INVALID_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 RESERVED_NAMES = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])$", re.IGNORECASE)
+_STATUS_LOCK = threading.Lock()
 
 
 class FormatJobNotFoundError(LookupError):
@@ -46,8 +47,9 @@ def _status_path(job_dir: Path) -> Path:
 def _write_status(job_dir: Path, status: dict[str, Any]) -> None:
     status["updated_at"] = time.time()
     temp_path = job_dir / "status.json.tmp"
-    temp_path.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
-    os.replace(temp_path, _status_path(job_dir))
+    with _STATUS_LOCK:
+        temp_path.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp_path, _status_path(job_dir))
 
 
 def _read_status(job_dir: Path) -> dict[str, Any]:
@@ -87,8 +89,8 @@ def safe_download_stem(source_name: str) -> str:
     cleaned = "".join(char for char in stem if ord(char) >= 0x20 and ord(char) != 0x7F)
     cleaned = INVALID_NAME_CHARS.sub("_", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    cleaned = cleaned.lstrip(".")
-    cleaned = cleaned.rstrip(". ")
+    cleaned = re.sub(r"^\.+", "", cleaned)
+    cleaned = re.sub(r"[. ]+$", "", cleaned)
     base = cleaned[:60] or "converted"
     if RESERVED_NAMES.fullmatch(base):
         base = f"{base}-"
@@ -146,6 +148,19 @@ def _run_conversion(
     target: str,
 ) -> None:
     status = _read_status(job_dir)
+    stop_heartbeat = threading.Event()
+
+    def heartbeat() -> None:
+        while not stop_heartbeat.wait(10):
+            if not stop_heartbeat.is_set():
+                _write_status(job_dir, status)
+
+    hb = threading.Thread(
+        target=heartbeat,
+        name=f"format-convert-hb-{job_dir.name[:8]}",
+        daemon=True,
+    )
+    hb.start()
     try:
         output = convert_file(
             source=input_path,
@@ -155,6 +170,7 @@ def _run_conversion(
         suffix = TARGET_SUFFIXES[target]
         final_path = job_dir / f"output{suffix}"
         output.replace(final_path)
+        stop_heartbeat.set()
         status.update(
             status="done",
             phase="done",
@@ -162,16 +178,21 @@ def _run_conversion(
         )
         _write_status(job_dir, status)
     except ConversionError as exc:
+        stop_heartbeat.set()
         status.update(status="failed", phase="failed", message=str(exc))
         _write_status(job_dir, status)
     except Exception as exc:  # noqa: BLE001 - 线程需兜底并写回失败状态
         logger.exception(f"format convert job failed: job_dir={job_dir} error={exc}")
+        stop_heartbeat.set()
         status.update(
             status="failed",
             phase="failed",
             message="转换中断，请重试",
         )
         _write_status(job_dir, status)
+    finally:
+        stop_heartbeat.set()
+        hb.join(timeout=1)
 
 
 def get_job(job_id: str, user_id: int) -> dict[str, Any]:
