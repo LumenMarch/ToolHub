@@ -1,5 +1,6 @@
-import { type ColumnDef } from '@tanstack/react-table'
+import { createColumnHelper } from '@tanstack/react-table'
 import { cn } from '@/lib/utils'
+import { dataTableFeatures } from '@/components/data-table/features'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataTableColumnHeader } from '@/components/data-table'
@@ -22,14 +23,18 @@ function resolveStatusDisplay(user: User): { label: string; className: string } 
   return callTypes.approved
 }
 
-export const usersColumns: ColumnDef<User>[] = [
-  {
+const columnHelper = createColumnHelper<typeof dataTableFeatures, User>()
+
+export const usersColumns = columnHelper.columns([
+  columnHelper.display({
     id: 'select',
     header: ({ table }) => (
       <Checkbox
         checked={
           table.getIsAllPageRowsSelected() ||
-          (table.getIsSomePageRowsSelected() && 'indeterminate')
+          (table.getIsSomePageRowsSelected() &&
+            !table.getIsAllPageRowsSelected() &&
+            'indeterminate')
         }
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
         aria-label='全选'
@@ -49,9 +54,8 @@ export const usersColumns: ColumnDef<User>[] = [
     ),
     enableSorting: false,
     enableHiding: false,
-  },
-  {
-    accessorKey: 'username',
+  }),
+  columnHelper.accessor('username', {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='用户名' />
     ),
@@ -64,10 +68,9 @@ export const usersColumns: ColumnDef<User>[] = [
     },
     enableSorting: false,
     enableHiding: false,
-  },
-  {
+  }),
+  columnHelper.accessor((row) => row.roles.join(','), {
     id: 'roles',
-    accessorFn: (row) => row.roles.join(','),
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='角色' />
     ),
@@ -88,9 +91,8 @@ export const usersColumns: ColumnDef<User>[] = [
     meta: { title: '角色' },
     enableSorting: false,
     enableHiding: false,
-  },
-  {
-    accessorKey: 'status',
+  }),
+  columnHelper.accessor('status', {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='审批状态' />
     ),
@@ -107,9 +109,8 @@ export const usersColumns: ColumnDef<User>[] = [
     meta: { title: '审批状态' },
     enableHiding: false,
     enableSorting: false,
-  },
-  {
-    accessorKey: 'created_at',
+  }),
+  columnHelper.accessor('created_at', {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='创建时间' />
     ),
@@ -120,9 +121,8 @@ export const usersColumns: ColumnDef<User>[] = [
     ),
     meta: { title: '创建时间' },
     enableSorting: false,
-  },
-  {
-    accessorKey: 'last_login_at',
+  }),
+  columnHelper.accessor('last_login_at', {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title='状态' />
     ),
@@ -130,11 +130,11 @@ export const usersColumns: ColumnDef<User>[] = [
     cell: ({ row }) => <DataTableStatusCell user={row.original} />,
     meta: { title: '状态', className: 'w-44' },
     enableSorting: false,
-  },
-  {
+  }),
+  columnHelper.display({
     id: 'actions',
     cell: DataTableRowActions,
     enableSorting: false,
     enableHiding: false,
-  },
-]
+  }),
+])

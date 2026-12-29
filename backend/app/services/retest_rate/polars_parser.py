@@ -167,18 +167,22 @@ def _read_frame(
         "has_header": False,
         "skip_rows": layout.data_start,
         "columns": indices,
-        "new_columns": selected,
         "infer_schema": False,
         "empty_string_is_null": False,
         "truncate_ragged_lines": True,
         "ignore_errors": True,
     }
+
+    def _rename(frame: pl.DataFrame) -> pl.DataFrame:
+        # 按投影结果顺序重命名（Polars 2 的 new_columns 要求覆盖文件全部列）
+        return frame.rename(dict(zip(frame.columns, selected, strict=True)))
+
     try:
-        return pl.read_csv(path, **read_kwargs)
+        return _rename(pl.read_csv(path, **read_kwargs))
     except Exception:
         try:
             text = _read_text(path)
-            return pl.read_csv(io.StringIO(text), **read_kwargs)
+            return _rename(pl.read_csv(io.StringIO(text), **read_kwargs))
         except Exception as exc:
             raise RetestRateValidationError(
                 f"{path.name}: 无法解析 CSV 文件（{exc}）"

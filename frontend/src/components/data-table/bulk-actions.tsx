@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
-import { type Table } from '@tanstack/react-table'
+import { type RowData } from '@tanstack/react-table'
 import { X } from 'lucide-react'
+import { type DataTable } from './features'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,8 +12,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
-type DataTableBulkActionsProps<TData> = {
-  table: Table<TData>
+type DataTableBulkActionsProps<TData extends RowData> = {
+  table: DataTable<TData>
   entityName: string
   children: React.ReactNode
 }
@@ -20,13 +21,13 @@ type DataTableBulkActionsProps<TData> = {
 /**
  * 批量操作工具条：表格有选中行时浮出，支持键盘导航与 Esc 取消选择。
  */
-export function DataTableBulkActions<TData>({
+export function DataTableBulkActions<TData extends RowData>({
   table,
   entityName,
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   // 选中数以 rowSelection 为准（跨页选择也计入），行模型只覆盖当前页
-  const selectedCount = Object.keys(table.getState().rowSelection).length
+  const selectedCount = table.getSelectedRowIds().length
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [announcement, setAnnouncement] = useState('')
 

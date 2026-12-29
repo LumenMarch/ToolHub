@@ -510,7 +510,6 @@ const ImageToPdf: React.FC = () => {
                   type="file"
                   className="sr-only"
                   multiple
-                  // @ts-expect-error webkitdirectory 是非标准属性,用于文件夹选择
                   webkitdirectory=""
                   onChange={handleDirectoryChange}
                   aria-label="选择图片文件夹"

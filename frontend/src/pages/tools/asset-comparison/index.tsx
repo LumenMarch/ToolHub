@@ -902,8 +902,8 @@ const AssetComparison: React.FC = () => {
       <input
         ref={folderInputRef}
         type="file"
-        // @ts-expect-error webkitdirectory 是非标准属性
         webkitdirectory=""
+        // @ts-expect-error directory 是非标准属性
         directory=""
         className="hidden"
         onChange={handleFolderChange}

@@ -1009,7 +1009,6 @@ const AtlasMerge: React.FC = () => {
                     type="file"
                     className="sr-only"
                     multiple
-                    // @ts-expect-error webkitdirectory 是非标准属性，用于目录选择
                     webkitdirectory=""
                     onChange={handleDirectoryChange}
                     aria-label="选择 unit-archive 目录"
