@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from loguru import logger
+
 from app.services.format_convert.formats import (
     SOURCE_FAMILIES,
     TARGET_SUFFIXES,
@@ -18,8 +20,8 @@ SOFFICE_BINARY = "soffice"
 UNOCONVERT_BINARY = "unoconvert"
 PANDOC_BINARY = "pandoc"
 OCRMYPDF_BINARY = "ocrmypdf"
-CONVERT_TIMEOUT_SECONDS = 180
-PANDOC_TIMEOUT_SECONDS = 120
+CONVERT_TIMEOUT_SECONDS = 600
+PANDOC_TIMEOUT_SECONDS = 300
 OCR_TIMEOUT_SECONDS = 600
 # 平均每页可抽取字符少于此值视为扫描件，先 OCR 再转换
 OCR_CHARS_PER_PAGE_THRESHOLD = 10
@@ -31,7 +33,8 @@ PANDOC_READERS = {
     "docx": "docx",
     "odt": "odt",
     "html": "html",
-    "txt": "plain",
+    "txt": "markdown",
+    "rtf": "rtf",
 }
 PANDOC_WRITERS = {
     "md": "gfm",
@@ -298,6 +301,61 @@ def _docx_text_length(path: Path) -> int:
     )
 
 
+def _flatten_pdf_docx_sections(path: Path) -> None:
+    """消除 pdf2docx 每页一个分节导致的空白页。
+
+    pdf2docx 会为每个 PDF 页面创建 NEW_PAGE 分节并写入各自的页边距。
+    Word/LibreOffice 重排时，只要该页内容轻微溢出，溢出的内容会先占一页，
+    随后分节符又强制下一页，最终出现只有页眉/页脚的空白页。
+    合并为单节并移除空分节段落后按自然流排版，避免产生强制分节空白页。
+    """
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    document = Document(str(path))
+    sections = document.sections
+    if len(sections) <= 1:
+        return
+
+    first = sections[0]
+    target = sections[-1]
+    target.page_width = first.page_width
+    target.page_height = first.page_height
+    target.orientation = first.orientation
+    target.left_margin = first.left_margin
+    target.right_margin = first.right_margin
+    target.top_margin = first.top_margin
+    target.bottom_margin = first.bottom_margin
+    target.header_distance = first.header_distance
+    target.footer_distance = first.footer_distance
+
+    body = document.element.body
+    content_tags = (
+        "w:t",
+        "w:drawing",
+        "w:pict",
+        "w:object",
+        "w:br",
+        "w:tab",
+        "w:fldChar",
+        "w:instrText",
+    )
+    for paragraph in list(body.findall(qn("w:p"))):
+        p_pr = paragraph.find(qn("w:pPr"))
+        if p_pr is None:
+            continue
+        section_props = p_pr.find(qn("w:sectPr"))
+        if section_props is None:
+            continue
+        p_pr.remove(section_props)
+        if len(p_pr) == 0:
+            paragraph.remove(p_pr)
+        has_content = any(paragraph.findall(f".//{qn(tag)}") for tag in content_tags)
+        if not has_content:
+            body.remove(paragraph)
+    document.save(str(path))
+
+
 def _build_text_docx(source: Path, output: Path) -> None:
     """OCR 文本层无法被 pdf2docx 识别时，退化为按页文本生成 Word。"""
     from docx import Document
@@ -356,9 +414,14 @@ def _pdf_to_docx_images(source: Path, output: Path, dpi: int = 150) -> None:
             section.page_height = Pt(height_pt)
             pixmap = page.get_pixmap(dpi=dpi)
             paragraph = document.add_paragraph()
+            paragraph.paragraph_format.space_before = Pt(0)
             paragraph.paragraph_format.space_after = Pt(0)
             run = paragraph.add_run()
-            run.add_picture(io.BytesIO(pixmap.tobytes("png")), width=Pt(width_pt))
+            # 留出 2% 余量，避免整页图片加行框高度溢出后与分页符叠加产生空白页
+            run.add_picture(
+                io.BytesIO(pixmap.tobytes("png")),
+                width=Pt(width_pt * 0.98),
+            )
             if index < len(pdf) - 1:
                 document.add_page_break()
     finally:
@@ -387,6 +450,10 @@ def convert_pdf_to_translatable_docx(source: Path, work_dir: Path) -> Path:
         converter.close()
     except Exception as exc:  # noqa: BLE001 - 第三方库异常统一转换提示
         raise ConversionError(f"PDF 转 Word 失败：{exc}") from None
+    try:
+        _flatten_pdf_docx_sections(output)
+    except Exception as exc:  # noqa: BLE001 - 后处理失败不阻断已生成文档
+        logger.warning(f"PDF Word 分节后处理失败，保留原始排版: {exc}")
 
     try:
         empty = _docx_text_length(output) == 0
@@ -424,6 +491,10 @@ def _run_pdf(source: Path, target: str, step_dir: Path) -> Path:
             converter.close()
         except Exception as exc:  # noqa: BLE001 - 第三方库异常统一转换提示
             raise ConversionError(f"PDF 转 Word 失败：{exc}") from None
+        try:
+            _flatten_pdf_docx_sections(output)
+        except Exception as exc:  # noqa: BLE001 - 后处理失败不阻断已生成文档
+            logger.warning(f"PDF Word 分节后处理失败，保留原始排版: {exc}")
         # pdf2docx 对 OCR 生成的文本层可能判定为 0 词，此时用文本通道兜底
         try:
             empty = _docx_text_length(output) == 0

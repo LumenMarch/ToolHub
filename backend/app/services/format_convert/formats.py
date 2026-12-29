@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import PurePath
 
-MAX_INPUT_BYTES = 100 * 1024 * 1024
+MAX_INPUT_BYTES = 500 * 1024 * 1024
 
 FAMILY_LABELS = {
     "doc": "文档",
