@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
-  type VisibilityState,
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
+  type ColumnVisibilityState,
+  type RowSelectionState,
+  useTable,
 } from '@tanstack/react-table'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { dataTableFeatures } from '@/components/data-table/features'
 import {
   Table,
   TableBody,
@@ -25,14 +25,19 @@ import { adminUsersQueryKey } from './query-keys'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { usersColumns as columns } from './users-columns'
 import { statusOptions } from './data'
+import { type User } from './schema'
+
+/** 无数据时的稳定空数组，避免每次渲染新建引用导致表格行模型失效。 */
+const EMPTY_USERS: User[] = []
 
 /** 用户表格：服务端分页 + 搜索/状态筛选进 URL（use-table-url-state）。 */
 export function UsersTable() {
   const api = useAdminApi()
 
   // 本地 UI 状态（仅当前会话）
-  const [rowSelection, setRowSelection] = useState({})
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const [columnVisibility, setColumnVisibility] =
+    useState<ColumnVisibilityState>({})
 
   // 筛选/分页与 URL 同步
   const {
@@ -86,10 +91,11 @@ export function UsersTable() {
     placeholderData: keepPreviousData,
   })
 
-  const data = usersQuery.data?.items ?? []
+  const data = usersQuery.data?.items ?? EMPTY_USERS
   const total = usersQuery.data?.total ?? 0
 
-  const table = useReactTable({
+  const table = useTable({
+    features: dataTableFeatures,
     data,
     columns,
     state: {
@@ -101,13 +107,13 @@ export function UsersTable() {
     rowCount: total,
     enableRowSelection: true,
     manualPagination: true,
+    manualFiltering: true,
     // 行 id 用后端稳定主键：跨页选择/排序变化后选中不漂移
-    getRowId: (row) => String(row.id),
+    getRowId: (row: User) => String(row.id),
     onPaginationChange,
     onColumnFiltersChange,
     onRowSelectionChange: setRowSelection,
     onColumnVisibilityChange: setColumnVisibility,
-    getCoreRowModel: getCoreRowModel(),
   })
 
   // 服务端返回后页码越界自动回退
@@ -166,12 +172,9 @@ export function UsersTable() {
                       header.column.columnDef.meta?.thClassName
                     )}
                   >
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
+                    {header.isPlaceholder ? null : (
+                      <table.FlexRender header={header} />
+                    )}
                   </TableHead>
                 ))}
               </TableRow>
@@ -202,7 +205,7 @@ export function UsersTable() {
                         cell.column.columnDef.meta?.tdClassName
                       )}
                     >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}
                 </TableRow>

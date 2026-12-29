@@ -6,8 +6,8 @@ import {
   UserPen,
   XCircle,
 } from 'lucide-react'
-import { type Row } from '@tanstack/react-table'
 import { AuthContext } from '@/context/AuthContext'
+import { type DataTableRow } from '@/components/data-table/features'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -22,7 +22,7 @@ import { type User } from './schema'
 import { useUsers } from './users-provider'
 
 type DataTableRowActionsProps = {
-  row: Row<User>
+  row: DataTableRow<User>
 }
 
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {

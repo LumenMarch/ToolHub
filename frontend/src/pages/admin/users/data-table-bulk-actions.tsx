@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { type Table } from '@tanstack/react-table'
+import type { RowData } from '@tanstack/react-table'
 import { useQueryClient } from '@tanstack/react-query'
+import { type DataTable } from '@/components/data-table/features'
 import { CheckCircle2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -15,12 +16,12 @@ import { useAdminApi } from '../hooks/use-admin-api'
 import { adminUsersQueryKey } from './query-keys'
 import { type User } from './schema'
 
-type DataTableBulkActionsProps<TData> = {
-  table: Table<TData>
+type DataTableBulkActionsProps<TData extends RowData> = {
+  table: DataTable<TData>
 }
 
 /** 用户批量操作：批量通过审批 + 批量删除。 */
-export function DataTableBulkActions<TData>({
+export function DataTableBulkActions<TData extends RowData>({
   table,
 }: DataTableBulkActionsProps<TData>) {
   const api = useAdminApi()
@@ -29,7 +30,7 @@ export function DataTableBulkActions<TData>({
   const [busy, setBusy] = useState(false)
 
   // 选中集合以 rowSelection 的稳定行 id 为准（跨页选择不丢，用于删除与计数）
-  const selectedIds = Object.keys(table.getState().rowSelection).map(Number)
+  const selectedIds = table.getSelectedRowIds().map(Number)
 
   const handleBulkApprove = async () => {
     // 批量通过仅作用于"当前页可见且 status=pending"的行：

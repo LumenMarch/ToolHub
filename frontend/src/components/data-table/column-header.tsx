@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronsUpDown, EyeOff } from 'lucide-react'
-import { type Column } from '@tanstack/react-table'
+import type { RowData } from '@tanstack/react-table'
 import { cn } from '@/lib/utils'
+import { type DataTableColumn } from './features'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -10,13 +11,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
-type DataTableColumnHeaderProps<TData, TValue> =
+type DataTableColumnHeaderProps<TData extends RowData, TValue = unknown> =
   React.HTMLAttributes<HTMLDivElement> & {
-    column: Column<TData, TValue>
+    column: DataTableColumn<TData, TValue>
     title: string
   }
 
-export function DataTableColumnHeader<TData, TValue>({
+export function DataTableColumnHeader<TData extends RowData, TValue = unknown>({
   column,
   title,
   className,

@@ -1,6 +1,7 @@
 import { SlidersHorizontal } from 'lucide-react'
-import { type Table } from '@tanstack/react-table'
+import type { RowData } from '@tanstack/react-table'
 import { Button } from '@/components/ui/button'
+import { type DataTable } from './features'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -10,11 +11,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
-type DataTableViewOptionsProps<TData> = {
-  table: Table<TData>
+type DataTableViewOptionsProps<TData extends RowData> = {
+  table: DataTable<TData>
 }
 
-export function DataTableViewOptions<TData>({
+export function DataTableViewOptions<TData extends RowData>({
   table,
 }: DataTableViewOptionsProps<TData>) {
   // 单趟收集可隐藏列，并用 meta.title（中文）作为显示名

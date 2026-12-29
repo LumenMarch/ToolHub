@@ -205,8 +205,8 @@ const FileDropZone: React.FC<FileDropZoneProps> = ({
         id={id}
         type="file"
         accept={accept}
-        // @ts-expect-error webkitdirectory 和 directory 是非标准属性，用于文件夹选择
         webkitdirectory={directory ? '' : undefined}
+        // @ts-expect-error directory 是非标准属性，用于文件夹选择
         directory={directory ? '' : undefined}
         multiple={multiple}
         aria-label={`选择${label}`}
